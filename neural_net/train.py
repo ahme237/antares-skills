@@ -2,8 +2,9 @@
 # التشغيل من مجلد jarvis-v1:
 #   python -m neural_net.train
 # أو: python neural_net/train.py
-# الناتج: neural_net/model.npz + تقرير دقة على أمثلة التدريب نفسها.
-# ملحوظة صادقة: الدقة هنا على أمثلة التدريب — مش دليل إنه هيفهم أي كلام جديد.
+# الناتج: neural_net/model.npz + تقرير دقة تدريب ودقة اختبار (train/test split).
+# ملحوظة صادقة: دقة التدريب لوحدها كانت حفظ مش تعميم (95% قبل التقسيم) —
+# دقة الاختبار على أمثلة مشافهاش التدريب هي المقياس الحقيقي.
 
 import csv
 import os
@@ -28,27 +29,78 @@ def load_examples(data_path=None):
     return texts, intents
 
 
-def train_from_examples(texts, intents, epochs=300, lr=0.1, out=None):
-    """يدرّب MLP من قوائم نصوص ونوايا، ويحفظ النموذج. يرجّع (دقة التدريب، عدد الأمثلة)."""
+def split_examples(texts, intents, test_frac=0.2, seed=42):
+    """يقسّم الأمثلة train/test — مثال واحد على الأقل من كل intent في الاختبار
+    (لو الـ intent فيه مثالين أو أكتر)، عشان دقة الاختبار تبقى تعميم مش حفظ.
+    يرجّع ((train_texts, train_intents), (test_texts, test_intents))."""
+    import random
+    rng = random.Random(seed)
+    by_intent = {}
+    for t, i in zip(texts, intents):
+        by_intent.setdefault(i, []).append((t, i))
+    train, test = [], []
+    for intent, items in sorted(by_intent.items()):
+        items = items[:]
+        rng.shuffle(items)
+        if len(items) >= 2:
+            n_test = max(1, round(len(items) * test_frac))
+            n_test = min(n_test, len(items) - 1)
+        else:
+            n_test = 0
+        test.extend(items[:n_test])
+        train.extend(items[n_test:])
+    rng.shuffle(train)
+    rng.shuffle(test)
+    return (train, test)
+
+
+def _fit(texts, intents, vocab, unique_intents, epochs=300, lr=0.1):
+    """يدرّب MLP على الأمثلة دي ويرجّع (model, X, y)."""
     import numpy as np
-    vocab = build_vocab(texts)
-    unique_intents = sorted(set(intents))
     index = {name: i for i, name in enumerate(unique_intents)}
     X = np.stack([text_to_vector(t, vocab) for t in texts])
     y = np.array([index[i] for i in intents])
     model = MLP(len(vocab), 16, len(unique_intents))
     model.train(X, y, epochs=epochs, lr=lr)
+    return model, X, y
+
+
+def train_from_examples(texts, intents, epochs=500, lr=0.2, out=None):
+    """يدرّب MLP من قوائم نصوص ونوايا، ويحفظ النموذج.
+    بيقيس دقة التدريب ودقة الاختبار (على أمثلة مشافهاش التدريب) الأول،
+    وبعدين بيدرّب النموذج المحفوظ على كل الأمثلة.
+    يرجّع (دقة التدريب، دقة الاختبار، عدد الأمثلة)."""
+    import numpy as np
+    vocab = build_vocab(texts)
+    unique_intents = sorted(set(intents))
+    (train_pairs, test_pairs) = split_examples(texts, intents)
+    train_texts = [t for t, _ in train_pairs]
+    train_intents = [i for _, i in train_pairs]
+    test_texts = [t for t, _ in test_pairs]
+    test_intents = [i for _, i in test_pairs]
+    split_model, X_train, y_train = _fit(train_texts, train_intents, vocab, unique_intents, epochs, lr)
+    preds, _ = split_model.predict(X_train)
+    train_acc = float((preds == y_train).mean())
+    if test_texts:
+        X_test = np.stack([text_to_vector(t, vocab) for t in test_texts])
+        y_test = np.array([unique_intents.index(i) for i in test_intents])
+        test_preds, _ = split_model.predict(X_test)
+        test_acc = float((test_preds == y_test).mean())
+    else:
+        test_acc = float("nan")
+    # النموذج المحفوظ بيتدرّب على كل الأمثلة (بعد قياس التعميم).
+    model, _, _ = _fit(texts, intents, vocab, unique_intents, epochs, lr)
     save_model(model, vocab, unique_intents, out or os.path.join(HERE, "model.npz"))
-    preds, _ = model.predict(X)
-    acc = float((preds == y).mean())
-    return acc, len(texts)
+    return train_acc, test_acc, len(texts)
 
 
 def main():
     texts, intents = load_examples()
-    acc, n = train_from_examples(texts, intents)
+    train_acc, test_acc, n = train_from_examples(texts, intents)
     print(f"درّبت النموذج على {n} مثال.")
-    print(f"دقة التدريب (على نفس الأمثلة): {acc:.0%}")
+    print(f"دقة التدريب (على أمثلة التدريب): {train_acc:.0%}")
+    print(f"دقة الاختبار (على أمثلة مشافهاش التدريب): {test_acc:.0%}")
+    print("الفرق بينهم هو التعميم الحقيقي — دقة التدريب لوحدها كانت حفظ (95% قبل التقسيم).")
     print("اتحفظ في neural_net/model.npz — جرّب: python -m neural_net.train وبعدين اسأل جارفيس حاجة مش مكتوبة حرفيًا.")
     # أمثلة سريعة للتحقق
     for q in ("افتح يوتيوب", "الساعة كام", "open chrome"):

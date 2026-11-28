@@ -105,7 +105,7 @@ def load_model(path=MODEL_PATH):
     """يرجّع (model, vocab, intents) أو None لو مفيش نموذج مدرّب لسه."""
     if np is None or not os.path.exists(path):
         return None
-    data = np.load(path, allow_pickle=True)
+    data = np.load(path, allow_pickle=False)
     vocab = list(data["vocab"])
     intents = list(data["intents"])
     model = MLP(len(vocab), model_W2_shape := data["W2"].shape[0], len(intents))

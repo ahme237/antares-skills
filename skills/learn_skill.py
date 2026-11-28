@@ -37,12 +37,59 @@ def load_registry():
         return []
 
 
+def _load_learned_skill_files():
+    """المهارات المتعلمة المحفوظة كملفات skills/<package>.json."""
+    found = []
+    try:
+        names = os.listdir(HERE)
+    except OSError:
+        return found
+    for name in sorted(names):
+        if name.endswith(".json") and name != "tools.json":
+            try:
+                with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                    data = json.load(f)
+                found.append({"name": data.get("name", name[:-5]),
+                              "ar": data.get("name", ""),
+                              "en": data.get("library", ""),
+                              "kind": "safe",
+                              "module": f"skills/{name}",
+                              "library": data.get("library", "")})
+            except Exception:  # noqa: BLE001 - ملف مهارة بايظ مش لازم يوقّع البحث
+                continue
+    return found
+
+
 def find_in_registry(text):
     low = text.lower()
-    for tool in load_registry():
+    for tool in load_registry() + _load_learned_skill_files():
         if tool["name"] in low or tool.get("ar", "") in text:
             return tool
     return None
+
+
+def register_skill(wanted, package, what, skill_file):
+    """يسجّل المهارة المتعلمة في tools.json نفسه (مش في ملف منفصل بس)،
+    عشان جارفيس يلاقيها تاني يوم ومايقترحش تثبيتها من جديد.
+    يرجّع True لو اتسجلت أو كانت موجودة أصلًا."""
+    try:
+        try:
+            with open(REGISTRY, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:  # noqa: BLE001
+            data = {"tools": []}
+        tools = data.setdefault("tools", [])
+        if any(t.get("name") == wanted or t.get("library") == package for t in tools):
+            return True
+        tools.append({"name": wanted, "ar": f"{what} (مهارة متعلمة)",
+                      "en": f"{what} (learned skill)", "kind": "safe",
+                      "module": f"skills/{os.path.basename(skill_file)}",
+                      "library": package})
+        with open(REGISTRY, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception:  # noqa: BLE001 - فشل التسجيل مش لازم يوقّع التعلّم
+        return False
 
 
 def handle_learn_request(text, lang, input_func):
@@ -93,8 +140,12 @@ def handle_learn_request(text, lang, input_func):
         json.dump({"name": wanted, "library": package, "pip": cmd, "status": "installed-and-tested",
                    "note": "Saved only after approval + successful import test. Never auto-installed."},
                   f, ensure_ascii=False, indent=2)
+    registered = register_skill(wanted, package, what, skill_file)
     print("جارفيس:", f"تمام! اتعلمت مهارة {wanted} بمكتبة {package}، وسجلتها في {skill_file}." if lang == "ar"
           else f"Done! Learned skill {wanted} with library {package}, saved in {skill_file}.")
+    if registered:
+        print("جارفيس:", "وسجلتها في tools.json — هلاقيها تاني يوم من غير ما أقترح تثبيتها تاني." if lang == "ar"
+              else "And registered it in tools.json — I will find it again tomorrow.")
     return True
 
 

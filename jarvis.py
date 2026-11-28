@@ -13,11 +13,14 @@
 
 import csv
 import datetime
+import difflib
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import commands  # noqa: E402 - عشان LAST_OUTCOME وSTOP_REQUESTED
 from commands import handle_command  # noqa: E402
 from webdev import create_site, list_sites  # noqa: E402
 
@@ -47,6 +50,39 @@ INTENT_TO_COMMAND = {
     "screenshot": "سكرين شوت",
 }
 DANGEROUS_INTENTS = {"delete_file", "install_program", "change_settings"}
+
+HELP_TEXT_AR = (
+    "الأوامر اللي أعرفها:\n"
+    "• افتح يوتيوب / افتح كروم / افتح جوجل / افتح المدونة — فتح في المتصفح\n"
+    "• الساعة كام / التاريخ ايه — الوقت والتاريخ\n"
+    "• سكرين شوت / ارفع الصوت — من الجهاز\n"
+    "• اعمل موقع <اسم> — يعمل موقع صغير (مثال: اعمل موقع mysite)\n"
+    "• المواقع — يعرض المواقع اللي اتعملت\n"
+    "• اتعلم مهارة <اسم> — يقترح مكتبة ويستنى موافقتك قبل التثبيت\n"
+    "• امسح ملف <اسم> / ثبت برنامج / غير اعدادات — أوامر خطيرة، لازم (نعم)\n"
+    "• قف — يوقف أي تنفيذ وينام تاني\n"
+    "• اخرج — يقفل جارفيس"
+)
+HELP_TEXT_EN = (
+    "Commands I know:\n"
+    "• open youtube / open chrome / open google / open blog — open in the browser\n"
+    "• what time / what is the date — time and date\n"
+    "• screenshot / volume up — device actions\n"
+    "• new_site <name> — build a small site (example: new_site mysite)\n"
+    "• list sites — show the sites you built\n"
+    "• learn skill <name> — suggest a library, waits for your approval before installing\n"
+    "• delete file <name> / install program / change system settings — dangerous, need (yes)\n"
+    "• stop — stop everything and sleep again\n"
+    "• exit — close Jarvis"
+)
+
+
+def _sleep_if_stop_requested():
+    """لو اتقالت (قف) أثناء سؤال موافقة، نرجّع True عشان الحلقة تنيّم جارفيس."""
+    if commands.STOP_REQUESTED:
+        commands.STOP_REQUESTED = False
+        return True
+    return False
 
 
 def log_event(text, intent, success):
@@ -83,10 +119,10 @@ def try_neural_intent(text, lang, input_func, print_func):
         log_event(text, intent, False)
         return True
     if intent == "new_site":
-        parts = text.replace("اعمل موقع", "").replace("new_site", "").replace("new site", "").strip().split()
-        if not parts:
+        name = _extract_site_name(text)
+        if not name:
             return False
-        create_site(parts[0])
+        create_site(name, confirm_func=input_func)
         log_event(text, intent, True)
         return True
     if intent == "list_sites":
@@ -177,36 +213,79 @@ def print_boot_sequence(print_func=print):
 
 
 def find_answer(pairs, user_text):
-    """يدوّر على سؤال فيه نفس كلام المستخدم (عربي أو إنجليزي)."""
-    user_text = user_text.strip().lower()
+    """يدوّر على سؤال فيه نفس كلام المستخدم (عربي أو إنجليزي).
+    مش أي كلمة مشتركة تكفي: لازم تطابق تام، أو كلمتين محتوى مشتركتين
+    على الأقل، أو تشابه عالي (0.8) — عشان "ازاي افتح يوتيوب؟" متجاوبش
+    بإجابة "ازاي اذاكر انجليزي؟"، و"I am" لوحدها مترجعش "أنا أحمد"."""
+    user = user_text.strip().lower()
+    if not user:
+        return None
+    user_words = _content_words(user)
+    best = None
+    best_score = (0, 0.0)
     for question, answer in pairs:
-        if user_text in question.lower() or question.lower() in user_text:
+        q = question.strip().lower()
+        if user == q:
             return answer
-    for question, answer in pairs:
-        for word in question.lower().split():
-            if len(word) > 3 and word in user_text:
-                return answer
+        shared = len(user_words & _content_words(q))
+        ratio = difflib.SequenceMatcher(None, user, q).ratio()
+        if shared >= 2 or ratio >= 0.8:
+            score = (shared, ratio)
+            if score > best_score:
+                best, best_score = answer, score
+    return best
+
+
+# كلمات وظيفية (مش محتوى): وجودها لوحدها مش دليل إن السؤال هو المقصود.
+_STOPWORDS = {
+    # إنجليزي
+    "i", "am", "is", "are", "was", "were", "the", "a", "an", "to", "do", "does",
+    "did", "what", "how", "who", "whom", "whose", "you", "your", "me", "my",
+    "it", "its", "in", "on", "of", "for", "and", "or", "but", "he", "she", "we",
+    "they", "this", "that", "there", "here", "can", "could", "would", "should",
+    "will", "shall", "may", "might", "be", "been", "being", "have", "has", "had",
+    "as", "at", "by", "from", "with", "about", "into", "over", "after", "before",
+    "when", "where", "why", "which", "so", "if", "not", "no", "yes", "please",
+    # عربي
+    "ما", "هو", "هي", "في", "من", "إلى", "الى", "على", "أنا", "انا", "انت",
+    "ازاي", "إزاي", "كيف", "ايه", "إيه", "ماذا", "ده", "دي", "هل", "يا",
+    "و", "أو", "او", "لا", "مش", "مين", "فين", "امتى", "ليه",
+}
+
+
+def _content_words(text):
+    """كلمات المحتوى في النص: حروف/أرقام، من غير كلمات وظيفية وحروف مفردة."""
+    words = re.findall(r"[\w\u0600-\u06ff]+", text.lower())
+    return {w for w in words if w not in _STOPWORDS and len(w) > 1}
+
+
+# بادئات أوامر بناء المواقع — الأطول الأول (عشان "create a site" قبل "create site").
+_SITE_PREFIXES = ("اعمل موقع", "create a site", "create site", "make a site",
+                  "build a site", "build site", "new_site", "new site")
+
+
+def _extract_site_name(text):
+    """يطلع اسم الموقع من الأمر بعد شيل فعل الأمر كله.
+    "create site mysite" -> "mysite" (مش "create")."""
+    t = (text or "").strip()
+    low = t.lower()
+    for prefix in _SITE_PREFIXES:
+        if low.startswith(prefix):
+            rest = t[len(prefix):].strip().split()
+            return rest[0] if rest else None
     return None
 
 
-def handle_webdev(text, lang):
-    """أوامر بناء المواقع: 'اعمل موقع mysite' أو 'new_site mysite'."""
+def handle_webdev(text, lang, input_func=None):
+    """أوامر بناء المواقع: 'اعمل موقع mysite' أو 'new_site mysite' أو 'create site mysite'."""
+    name = _extract_site_name(text)
     low = text.strip().lower()
-    name = None
-    if text.startswith("اعمل موقع"):
-        name = text.replace("اعمل موقع", "").strip().split()[0] if text.replace("اعمل موقع", "").strip() else None
-    elif low.startswith("new_site"):
-        parts = low.split()
-        name = parts[1] if len(parts) > 1 else None
-    elif low.startswith("new site"):
-        parts = low.split()
-        name = parts[2] if len(parts) > 2 else None
-    if name is None and ("اعمل موقع" in text or low.startswith(("new_site", "new site"))):
+    if name is None and (low.startswith(_SITE_PREFIXES) or "اعمل موقع" in text):
         print("جارفيس:", "اعمل موقع إيه؟ اكتب مثلًا: اعمل موقع mysite" if lang == "ar"
               else "What site name? Example: new_site mysite")
         return True
     if name:
-        create_site(name)
+        create_site(name, confirm_func=input_func)
         return True
     return False
 
@@ -227,6 +306,7 @@ def main(input_func=input, print_func=print, show_hud=False):
     print_func("جارفيس نايم... اكتب (جارفيس) أو (jarvis) عشان تصحّيه.")
     print_func(f"Jarvis is sleeping... type (jarvis) to wake him. | أنا عارف {len(pairs)} سؤال وجواب من knowledge.txt.")
     print_func("ملحوظة: النسخة دي بالكتابة. الصوت والتسقيف محتاجين المايك على جهازك — شوف README.md.")
+    print_func("اكتب (مساعدة) عشان تشوف الأوامر — و(قف) عشان أنيّمه، و(اخرج) عشان تقفل.")
     while True:
         try:
             user_text = input_func("أنت: ").strip()
@@ -263,6 +343,10 @@ def main(input_func=input, print_func=print, show_hud=False):
         if is_wake(user_text) and len(user_text.strip()) <= 10:
             print_func("جارفيس:", "أنا صاحي يا أحمد، اديني مهمة." if lang == "ar" else "I am awake Ahmed, give me a task.")
             continue
+        # أمر المساعدة — قايمة الأوامر
+        if low in ("مساعدة", "help", "المساعدة", "الأوامر"):
+            print_func("جارفيس:", HELP_TEXT_AR if lang == "ar" else HELP_TEXT_EN)
+            continue
         # تعلّم مهارة جديدة — بموافقة الأول (شوف skills/learn_skill.py)
         if ("اتعلم مهارة" in user_text or "learn skill" in low or "learn a skill" in low) and handle_learn_request:
             if handle_learn_request(user_text, lang, input_func):
@@ -274,14 +358,23 @@ def main(input_func=input, print_func=print, show_hud=False):
                        if lang == "ar" else ("Sites: " + (", ".join(sites) if sites else "No sites yet.")))
             continue
         # بناء موقع
-        if handle_webdev(user_text, lang):
+        if handle_webdev(user_text, lang, input_func):
+            if _sleep_if_stop_requested():
+                awake = False
             continue
         # أوامر الجهاز (آمنة على طول / خطيرة بموافقة)
         if handle_command(user_text, lang, input_func):
-            log_event(user_text, "command", True)
+            # سجّل النية الحقيقية مش "command"، والرفض success=no (مش yes).
+            outcome = commands.LAST_OUTCOME
+            log_event(user_text, outcome.get("intent") or "command",
+                      bool(outcome.get("success")))
+            if _sleep_if_stop_requested():
+                awake = False
             continue
         # الأمر مش مكتوب حرفيًا؟ اسأل الشبكة العصبية عن نيته أولًا.
         if try_neural_intent(user_text, lang, input_func, print_func):
+            if _sleep_if_stop_requested():
+                awake = False
             continue
         # سؤال وجواب من ملف المعرفة
         answer = find_answer(pairs, user_text)

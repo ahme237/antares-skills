@@ -12,16 +12,24 @@
 #   python -m neural_net.retrain
 
 import csv
+import datetime
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from neural_net.model import predict_intent  # noqa: E402
 from neural_net.train import load_examples, train_from_examples  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LOG_PATH = os.path.join(ROOT, "logs", "learning_log.csv")
+MODEL_PATH = os.path.join(HERE, "model.npz")
+
+# نوايا مرفوضة من السجل: "unknown" مش نية، و"command" فئة وهمية
+# كانت بتتولد من تسجيل jarvis.py الغلط — مش نية حقيقية أبدًا.
+BLOCKED_LOG_INTENTS = {"unknown", "command"}
 
 
 def load_log_examples(log_path=None):
@@ -43,21 +51,57 @@ def load_log_examples(log_path=None):
             if corrected:
                 texts.append(text)
                 intents.append(corrected)
-            elif success in ("yes", "نعم") and intent and intent != "unknown":
+            elif success in ("yes", "نعم") and intent and intent not in BLOCKED_LOG_INTENTS:
                 texts.append(text)
                 intents.append(intent)
     return texts, intents
 
 
-def main(log_path=None):
+def accuracy_on(model_path, texts, intents):
+    """دقة نموذج محفوظ على أمثلة (text, intent) — من غير إعادة تدريب."""
+    if not texts or not os.path.exists(model_path):
+        return None
+    ok = 0
+    for text, intent in zip(texts, intents):
+        pred, _ = predict_intent(text, path=model_path)
+        if pred == intent:
+            ok += 1
+    return ok / len(texts)
+
+
+def main(log_path=None, out=None):
+    """يعيد التدريب من الأمثلة الأصلية + السجل النضيف، ويحفظ النموذج الجديد
+    بس لو دقته على الأمثلة الأصلية مش أقل من القديم — غير كده بيرجّع القديم.
+    قبل أي كتابة فوق model.npz بيعمل نسخة احتياطية بطابع زمني.
+    يرجّع (دقة النموذج المحفوظ، عدد الأمثلة)."""
+    out = out or MODEL_PATH
     base_texts, base_intents = load_examples()
     log_texts, log_intents = load_log_examples(log_path)
     print(f"أمثلة أصلية: {len(base_texts)} — أمثلة من السجل: {len(log_texts)}")
     if not log_texts:
         print("السجل لسه فاضي أو مفيهوش أمثلة صالحة — هدرّب من الأمثلة الأصلية بس.")
-    acc, n = train_from_examples(base_texts + log_texts, base_intents + log_intents)
-    print(f"أعدت التدريب على {n} مثال. دقة التدريب: {acc:.0%}")
-    return acc, n
+    old_acc = accuracy_on(out, base_texts, base_intents)
+    if old_acc is not None:
+        print(f"دقة النموذج القديم على الأمثلة الأصلية: {old_acc:.0%}")
+    tmp_path = out + ".tmp.npz"
+    train_acc, test_acc, n = train_from_examples(
+        base_texts + log_texts, base_intents + log_intents, out=tmp_path)
+    new_acc = accuracy_on(tmp_path, base_texts, base_intents)
+    print(f"أعدت التدريب على {n} مثال. دقة التدريب: {train_acc:.0%} — دقة الاختبار: {test_acc:.0%}")
+    if new_acc is not None:
+        print(f"دقة النموذج الجديد على الأمثلة الأصلية: {new_acc:.0%}")
+    if old_acc is not None and new_acc is not None and new_acc < old_acc:
+        os.remove(tmp_path)
+        print(f"النموذج الجديد أسوأ من القديم ({new_acc:.0%} < {old_acc:.0%}) — احتفظت بالقديم.")
+        return old_acc, n
+    if os.path.exists(out):
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = f"{out}.bak.{stamp}"
+        shutil.copy2(out, backup)
+        print(f"نسخة احتياطية من النموذج القديم: {backup}")
+    shutil.move(tmp_path, out)
+    print(f"حفظت النموذج الجديد في {out}")
+    return (new_acc if new_acc is not None else train_acc), n
 
 
 if __name__ == "__main__":

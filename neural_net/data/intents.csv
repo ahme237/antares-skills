@@ -11,6 +11,9 @@ open blog,open_blog
 افتح مدونة,open_blog
 افتح جوجل,open_google
 open google,open_google
+شغل جوجل,open_google
+افتح محرك جوجل,open_google
+open google search,open_google
 الساعة كام,tell_time
 الساعة دلوقتي كام,tell_time
 what time is it,tell_time
@@ -27,17 +30,30 @@ volume up,volume_up
 screenshot,screenshot
 اعمل موقع mysite,new_site
 اعمل موقع مدونة,new_site
+اعمل موقع جديد,new_site
+اعمل موقع متجر,new_site
 new_site mysite,new_site
-new site mysite,new_site
+new site blog,new_site
+create site mysite,new_site
+create site blog,new_site
 المواقع,list_sites
 list sites,list_sites
 my sites,list_sites
 امسح ملف test.txt,delete_file
 delete file test.txt,delete_file
+امسح ملف notes.txt,delete_file
+delete file notes.txt,delete_file
+احذف ملف test.txt,delete_file
 ثبت برنامج,install_program
 install program,install_program
+ثبت برنامج جديد,install_program
+install program vlc,install_program
+install a program,install_program
 غير اعدادات,change_settings
 change system settings,change_settings
+غير اعدادات النظام,change_settings
+change settings,change_settings
+عدل الاعدادات,change_settings
 ما اسمك,answer_question
 I am Ahmed,answer_question
 Hello,answer_question

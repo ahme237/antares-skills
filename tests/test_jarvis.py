@@ -1,19 +1,28 @@
 # tests/test_jarvis.py — اختبارات جارفيس v1
-# بتشتغل بـ pytest لو موجود:  python -m pytest tests/ -v
-# ولو pytest مش موجود، بتشتغل عادي:  python tests/test_jarvis.py
+# بتشتغل بـ pytest:  python -m pytest tests/ -q
 # كل اختبار بيأكد سلوك حقيقي، مش مجرد "الكود موجود".
+# قاعدة ذهبية (H5): الاختبارات معزولة — بتكتب في tmp_path بس،
+# وبترجّع أي حالة عامة (LOG_PATH / webdev.BASE) بعدها.
+# عمرها ما بتكتب في sites/ الحقيقية ولا في model.npz الحقيقي،
+# وعمرها ما بتمسح مجلد sites/ كله — بس الموقع اللي هي عملته.
 
+import csv
 import json
 import os
 import sys
 import threading
 import urllib.request
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands  # noqa: E402
 import jarvis  # noqa: E402
+import webdev  # noqa: E402
 from commands import handle_command  # noqa: E402
 from webdev import create_site, list_sites  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def test_knowledge_has_15_pairs():
@@ -31,6 +40,18 @@ def test_find_answer_arabic_and_english():
     assert jarvis.find_answer(pairs, "سؤال مش موجود خالص") is None
 
 
+def test_find_answer_no_false_positives():
+    # H9: كلمة واحدة مشتركة مش كفاية — لازم كلمتين محتوى أو تشابه عالي.
+    pairs = jarvis.load_knowledge()
+    assert jarvis.find_answer(pairs, "ازاي افتح يوتيوب؟") is None, \
+        "must not return the English-study answer for a YouTube question"
+    assert jarvis.find_answer(pairs, "I am") is None, \
+        "'I am' alone must not return 'أنا أحمد'"
+    assert jarvis.find_answer(pairs, "am") is None
+    assert jarvis.find_answer(pairs, "ازاي اذاكر انجليزي؟") is not None
+    assert jarvis.find_answer(pairs, "I am Ahmed") == "أنا أحمد. (I am Ahmed = أنا أحمد)"
+
+
 def test_bilingual_detection():
     assert jarvis.detect_lang("ما اسمك؟") == "ar"
     assert jarvis.detect_lang("Hello") == "en"
@@ -38,6 +59,22 @@ def test_bilingual_detection():
     assert jarvis.is_wake("جارفيس")
     assert jarvis.is_wake("jarvis")
     assert not jarvis.is_wake("hello")
+
+
+def test_requirements_are_pinned_and_uncommented():
+    # C1: requirements.txt لازم يثبّت numpy وpytest وpyautogui بإصدارات مثبّتة.
+    lines = [l.strip() for l in Path(ROOT, "requirements.txt").read_text(encoding="utf-8").splitlines()
+             if l.strip() and not l.strip().startswith("#")]
+    joined = "\n".join(lines)
+    assert "numpy==" in joined
+    assert "pytest==" in joined
+    assert "pyautogui==" in joined
+
+
+def test_license_exists_and_is_mit():
+    text = Path(ROOT, "LICENSE").read_text(encoding="utf-8")
+    assert "MIT License" in text
+    assert "Ahmed Hamdy Mehran Ali" in text
 
 
 def test_safe_command_time_runs_immediately(capsys=None):
@@ -56,28 +93,78 @@ def test_dangerous_command_refused_without_yes(tmp_path, monkeypatch):
     handled = handle_command("امسح ملف keep-me.txt", "ar", lambda prompt="": "لا")
     assert handled is True
     assert victim.exists(), "dangerous command ran without approval!"
+    assert commands.LAST_OUTCOME == {"intent": "delete_file", "success": False}
 
 
 def test_dangerous_command_runs_only_with_yes(tmp_path, monkeypatch):
-    # نفس الأمر مع "نعم": بس ساعتها يتنفذ.
+    # نفس الأمر مع "نعم": بس ساعتها يتنفذ — والمسح من مجلد المشروع (BASE_DIR)
+    # مش من مجلد التشغيل: بنغيّر cwd لمجلد مؤقت عشان نتأكد.
     monkeypatch.chdir(tmp_path)
-    victim = tmp_path / "delete-me.txt"
+    victim = Path(commands.BASE_DIR) / "delete-me-test-only.txt"
     victim.write_text("bye", encoding="utf-8")
-    handled = handle_command("امسح ملف delete-me.txt", "ar", lambda prompt="": "نعم")
+    try:
+        handled = handle_command("امسح ملف delete-me-test-only.txt", "ar", lambda prompt="": "نعم")
+        assert handled is True
+        assert not victim.exists(), "approved delete did not run"
+        assert commands.LAST_OUTCOME == {"intent": "delete_file", "success": True}
+    finally:
+        victim.unlink(missing_ok=True)
+
+
+def test_dangerous_command_never_deletes_outside_project_dir(tmp_path, monkeypatch):
+    # H2: ملف برّه مجلد المشروع ميمسحش حتى بـ "نعم" — المسح مقيد بـ BASE_DIR.
+    monkeypatch.chdir(tmp_path)
+    victim = tmp_path / "outside.txt"
+    victim.write_text("not yours", encoding="utf-8")
+    handled = handle_command("امسح ملف outside.txt", "ar", lambda prompt="": "نعم")
     assert handled is True
-    assert not victim.exists(), "approved delete did not run"
+    assert victim.exists(), "delete escaped the project directory!"
 
 
 def test_dangerous_command_never_deletes_protected_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     handled = handle_command("امسح ملف jarvis.py", "ar", lambda prompt="": "نعم")
     assert handled is True  # اتعاملنا مع الأمر، بس بالرفض — مش بالمسح
+    assert Path(commands.BASE_DIR, "jarvis.py").exists()
+    assert commands.LAST_OUTCOME == {"intent": "delete_file", "success": False}
+
+
+def test_protected_files_case_and_trailing_dot_bypass(tmp_path, monkeypatch):
+    # H1: ويندوز بيتجاهل حالة الحروف والنقط/المسافات الزايدة في الآخر.
+    monkeypatch.chdir(tmp_path)
+    for name in ("JARVIS.PY", "jarvis.py.", "Jarvis.Py ", "JARVIS.PY."):
+        handled = handle_command(f"امسح ملف {name}", "ar", lambda prompt="": "نعم")
+        assert handled is True
+        assert Path(commands.BASE_DIR, "jarvis.py").exists(), f"{name} bypassed protection!"
+        assert commands.LAST_OUTCOME["success"] is False
+
+
+def test_protected_files_cover_whole_project(tmp_path, monkeypatch):
+    # H2: كل ملفات المشروع محمية — مش 8 أسماء بس.
+    monkeypatch.chdir(tmp_path)
+    for name, real_path in (
+        ("app.py", Path(ROOT, "backend", "app.py")),
+        ("model.py", Path(ROOT, "neural_net", "model.py")),
+        ("train.py", Path(ROOT, "neural_net", "train.py")),
+        ("retrain.py", Path(ROOT, "neural_net", "retrain.py")),
+        ("intents.csv", Path(ROOT, "neural_net", "data", "intents.csv")),
+        ("model.npz", Path(ROOT, "neural_net", "model.npz")),
+        (".gitignore", Path(ROOT, ".gitignore")),
+        ("TESTING.md", Path(ROOT, "TESTING.md")),
+        ("test_jarvis.py", Path(ROOT, "tests", "test_jarvis.py")),
+        ("learn_skill.py", Path(ROOT, "skills", "learn_skill.py")),
+        ("tools.json", Path(ROOT, "skills", "tools.json")),
+    ):
+        assert real_path.exists(), f"fixture missing: {real_path}"
+        handled = handle_command(f"امسح ملف {name}", "ar", lambda prompt="": "نعم")
+        assert handled is True
+        assert real_path.exists(), f"{name} was deleted!"
+        assert commands.LAST_OUTCOME["success"] is False
 
 
 def test_webdev_creates_site(tmp_path, monkeypatch):
-    # ملحوظة: create_site بيحفظ دايمًا في sites/ جنب jarvis.py (مش في tmp_path)،
-    # فالاختبار ده بيأكد الملفات الحقيقية وبيمسح الموقع التجريبي بعده.
-    import shutil
+    # H5: الموقع بيتعمل في مجلد مؤقت (webdev.BASE متعاد توجيهه) مش في sites/ الحقيقية.
+    monkeypatch.setattr(webdev, "BASE", str(tmp_path / "sites"))
     folder = create_site("mysite")
     assert folder is not None
     assert os.path.isfile(os.path.join(folder, "index.html"))
@@ -88,12 +175,50 @@ def test_webdev_creates_site(tmp_path, monkeypatch):
     assert "mysite" in html and "Hello" in html
     assert "mysite" in list_sites()
     assert create_site("bad name!") is None  # اسم غلط يترفض
-    shutil.rmtree(folder, ignore_errors=True)
+    assert not Path(ROOT, "sites", "mysite").exists(), "test polluted the real sites/ folder!"
+
+
+def test_webdev_escapes_title_and_confirms_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setattr(webdev, "BASE", str(tmp_path / "sites"))
+    folder = create_site("esc", title='<script>alert("x")</script>')
+    with open(os.path.join(folder, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    assert "<script>alert" not in html
+    assert "&lt;script&gt;" in html
+    # كتابة فوق موقع موجود من غير تأكيد: مرفوضة، والمحتوى القديم محفوظ.
+    with open(os.path.join(folder, "index.html"), "w", encoding="utf-8") as f:
+        f.write("MY EDITS — keep me")
+    again = create_site("esc")
+    assert again == folder
+    assert Path(folder, "index.html").read_text(encoding="utf-8") == "MY EDITS — keep me"
+    # بتأكيد "نعم": الكتابة مسموحة.
+    again = create_site("esc", confirm_func=lambda prompt="": "نعم")
+    assert "MY EDITS" not in Path(folder, "index.html").read_text(encoding="utf-8")
+
+
+def test_site_name_extraction_english():
+    # H8: "create site mysite" لازم تطلع "mysite" مش "create".
+    assert jarvis._extract_site_name("create site mysite") == "mysite"
+    assert jarvis._extract_site_name("create a site blog") == "blog"
+    assert jarvis._extract_site_name("new_site mysite") == "mysite"
+    assert jarvis._extract_site_name("new site blog") == "blog"
+    assert jarvis._extract_site_name("اعمل موقع mysite") == "mysite"
+    assert jarvis._extract_site_name("اعمل موقع") is None
+
+
+def test_handle_webdev_creates_english_site(tmp_path, monkeypatch):
+    monkeypatch.setattr(webdev, "BASE", str(tmp_path / "sites"))
+    assert jarvis.handle_webdev("create site mysite", "en", lambda prompt="": "نعم") is True
+    assert "mysite" in list_sites()
+    assert "create" not in list_sites(), "site was created with the verb as its name!"
 
 
 def test_main_loop_wake_arabic_english_safe_dangerous_and_exit(capsys, tmp_path, monkeypatch):
-    # محاكاة جلسة كاملة بإدخال جاهز (من غير تفاعل حقيقي).
+    # محاكاة جلسة كاملة بإدخال جاهز (من غير تفاعل حقيقي) — كله في tmp_path.
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(webdev, "BASE", str(tmp_path / "sites"))
+    log = tmp_path / "logs" / "learning_log.csv"
+    monkeypatch.setattr(jarvis, "LOG_PATH", str(log))
     (tmp_path / "test-delete-me.txt").write_text("x", encoding="utf-8")
     inputs = iter([
         "جارفيس",               # صحيان
@@ -114,12 +239,38 @@ def test_main_loop_wake_arabic_english_safe_dangerous_and_exit(capsys, tmp_path,
     assert "أمر خطير" in out
     assert "ألغيت الأمر" in out
     assert (tmp_path / "test-delete-me.txt").exists(), "file was deleted without approval!"
-    # الموقع اتعمل في sites/ الحقيقية جنب jarvis.py (شوف test_webdev) — نتأكد ونمسحه.
-    import shutil
-    real_site = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             "sites", "mysite", "index.html")
-    assert os.path.isfile(real_site)
-    shutil.rmtree(os.path.dirname(os.path.dirname(real_site)), ignore_errors=True)
+    assert os.path.isfile(tmp_path / "sites" / "mysite" / "index.html")
+    assert not Path(ROOT, "sites", "mysite").exists(), "test polluted the real sites/ folder!"
+    assert "مع السلامة" in out
+    # H4: السجل في tmp بس، بالنية الحقيقية، والرفض success=no.
+    rows = list(csv.DictReader(open(log, encoding="utf-8")))
+    by_text = {r["text"]: r for r in rows}
+    assert by_text["الساعة كام"]["intent"] == "tell_time"
+    assert by_text["الساعة كام"]["success"] == "yes"
+    assert by_text["امسح ملف test-delete-me.txt"]["intent"] == "delete_file"
+    assert by_text["امسح ملف test-delete-me.txt"]["success"] == "no"
+    assert all(r["intent"] != "command" for r in rows)
+
+
+def test_help_command_lists_stop_and_exit(capsys):
+    inputs = iter(["جارفيس", "مساعدة", "اخرج"])
+    jarvis.main(input_func=lambda prompt="": next(inputs))
+    out = capsys.readouterr().out
+    assert "قف" in out
+    assert "اخرج" in out
+    assert "اعمل موقع" in out
+
+
+def test_stop_during_approval_sleeps_jarvis(capsys, tmp_path, monkeypatch):
+    # (قف) أثناء سؤال الموافقة بتنيّم جارفيس — مش بتلغي الأمر بس.
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "logs" / "learning_log.csv"
+    monkeypatch.setattr(jarvis, "LOG_PATH", str(log))
+    inputs = iter(["جارفيس", "امسح ملف x.txt", "قف", "الساعة كام", "اخرج"])
+    jarvis.main(input_func=lambda prompt="": next(inputs))
+    out = capsys.readouterr().out
+    assert "نايم" in out
+    assert "الساعة دلوقتي" not in out, "Jarvis answered while asleep after stop-during-approval"
     assert "مع السلامة" in out
 
 
@@ -178,20 +329,6 @@ def test_backend_rejects_dangerous_commands():
 
 # تشغيل يدوي من غير pytest: python tests/test_jarvis.py
 if __name__ == "__main__":
-    import traceback
-
-    # بدائل بسيطة لـ tmp_path و monkeypatch و capsys لما pytest مش موجود.
-    class _Capsys:
-        def __init__(self):
-            self._buf = []
-        def readouterr(self):
-            import io
-            class O:
-                pass
-            o = O()
-            o.out = "".join(self._buf)
-            return o
-
     print("pytest غير مستعمل هنا — التشغيل اليدوي بيحتاج pytest. شغّل: python -m pytest tests/ -v")
     print("لو pytest مش مثبّت: pip install pytest")
     sys.exit(2)

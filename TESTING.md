@@ -8,13 +8,25 @@ python -m pytest tests/ -v
 ```
 
 ## النتيجة (آخر تشغيل: 28 نوفمبر 2026، على بيئة الاختبار هنا — Linux + Python 3.12)
-**19 اختبار — 19 ناجح، 0 فاشل.**
+**46 اختبار — 46 ناجح، 0 فاشل** (كانوا 29 قبل إصلاحات FIXES.md، وزادوا 17 اختبار انحدار جديد).
+الاختبارات معزولة (H5): بتكتب في مجلدات مؤقتة بس — تشغيلها مش بيغيّر `sites/` ولا `model.npz` الحقيقي ولا `logs/learning_log.csv` الحقيقي.
 
-### tests/test_jarvis.py — 11 اختبار، كلهم ناجحين
+### tests/test_jarvis.py — 22 اختبار، كلهم ناجحين
 | الاختبار | بيأكد إيه |
 |---|---|
 | test_knowledge_has_15_pairs | ملف المعرفة فيه 15 سؤال وجواب بالظبط |
 | test_find_answer_arabic_and_english | الإجابة شغالة بالعربي والإنجليزي، والغريب بيرجع "مش عارف" |
+| test_find_answer_no_false_positives | "ازاي افتح يوتيوب؟" و"I am" لوحدهم مش بيرجعوا إجابة غلط (H9) |
+| test_requirements_are_pinned_and_uncommented | requirements.txt فيه numpy/pytest/pyautogui مثبّتة (C1) |
+| test_license_exists_and_is_mit | ملف LICENSE موجود ورخصة MIT |
+| test_dangerous_command_never_deletes_outside_project_dir | المسح مقيد بمجلد المشروع مش cwd (H2) |
+| test_protected_files_case_and_trailing_dot_bypass | "JARVIS.PY" و"jarvis.py." محميين (H1) |
+| test_protected_files_cover_whole_project | كل ملفات المشروع محمية: app.py وmodel.npz وintents.csv والاختبارات... (H2) |
+| test_webdev_escapes_title_and_confirms_overwrite | العنوان بيتهرّب، والكتابة فوق موقع موجود لازم تأكيد |
+| test_site_name_extraction_english | "create site mysite" بتطلع "mysite" مش "create" (H8) |
+| test_handle_webdev_creates_english_site | "create site mysite" بتعمل sites/mysite/ فعلًا (H8) |
+| test_help_command_lists_stop_and_exit | أمر "مساعدة" بيعرض قف/اخرج وكل الأوامر |
+| test_stop_during_approval_sleeps_jarvis | "قف" أثناء الموافقة بتنيّم جارفيس |
 | test_bilingual_detection | كشف اللغة + كلمة الصحيان جارفيس/jarvis |
 | test_safe_command_time_runs_immediately | الأمر الآمن (الساعة) بيتنفذ من غير أي سؤال موافقة |
 | test_dangerous_command_refused_without_yes | أمر المسح مع "لا" — الملف بيفضل موجود |
@@ -25,10 +37,16 @@ python -m pytest tests/ -v
 | test_backend_health_and_ask | الباك-إند: /health بيرجع ok، و/ask بيجاوب من knowledge.txt |
 | test_backend_rejects_dangerous_commands | الباك-إند بيرفض أمر المسح بـ 403، و/sites شغال |
 
-### tests/test_neural_net.py — 8 اختبارات، كلهم ناجحين
+### tests/test_neural_net.py — 14 اختبار، كلهم ناجحين
 | الاختبار | بيأكد إيه |
 |---|---|
-| test_training_runs_and_saves_model | التدريب بيشتغل وبيحفظ model.npz، دقة التدريب 95% (على 43 مثال) |
+| test_training_runs_and_saves_model | التدريب بيشتغل وبيحفظ model.npz، دقة التدريب 100% ودقة الاختبار 47% (على 59 مثال، تقسيم train/test) |
+| test_load_model_without_pickle | النموذج بيتحمّل بـ allow_pickle=False (H3) |
+| test_retrain_filters_command_and_rejected_rows | "command" والمرفوض ميدخلوش إعادة التدريب (H4) |
+| test_retrain_backs_up_old_model | نسخة احتياطية بطابع زمني قبل الكتابة فوق النموذج (H4) |
+| test_retrain_keeps_old_model_when_new_is_worse | النموذج الجديد الأسوأ بيترفض والقديم بيفضل (H4) |
+| test_learned_skill_is_registered_in_tools_json | المهارة المتعلمة بتتسجل في tools.json (H6) |
+| test_find_in_registry_searches_learned_skill_files | البحث بيلاقي skills/*.json كمان (H6) |
 | test_prediction_works_on_paraphrases | "شغل يوتيوب" → open_youtube، والكلام الغريب → مفيش تخمين |
 | test_prediction_without_model_returns_none | من غير نموذج مدرّب، التنبؤ بيرجع None مش بيخمن |
 | test_vocab_and_vector | القاموس والمتجهات مظبوطين |
@@ -38,8 +56,8 @@ python -m pytest tests/ -v
 | test_jarvis_uses_neural_net_for_paraphrase | جارفيس بيفهم "شغل يوتيوب" عن طريق الشبكة وبيطبع "الشبكة فهمت قصدك" |
 
 ## اللي اتجرّب يدويًا كمان (من غير pytest)
-- `python -m neural_net.train` — درّب على 43 مثال، دقة 95%، وحفظ `neural_net/model.npz`.
-- تنبؤات يدوية: "شغل يوتيوب" → open_youtube (90%)، "الساعة كام" → tell_time (71%)، "كلام غريب تماما ززز" → مفيش تخمين.
+- `python -m neural_net.train` — درّب على 59 مثال، دقة التدريب 100% ودقة الاختبار 47% (تقسيم train/test بذرة 42 — الدقة بتتغير 47–73% حسب التقسيم، والمتوسط ~64% على 5 تقسيمات)، وحفظ `neural_net/model.npz`.
+- تنبؤات يدوية: "شغل يوتيوب" → open_youtube (97%)، "الساعة كام" → tell_time (95%)، "create site mysite" → new_site (99%)، "كلام غريب تماما ززز" → مفيش تخمين.
 - جلسة `jarvis.py` بإدخال جاهز (piped): صحيان، عربي، إنجليزي، أمر آمن، أمر خطير مع "لا" (الملف فضل موجود)، موقع جديد، خروج — كلها اشتغلت.
 
 ## اللي لسه محتاج جهاز أحمد نفسه (متجرّبش هنا ومش مدّعي إنه شغال)

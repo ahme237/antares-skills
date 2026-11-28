@@ -3,6 +3,7 @@
 # هو بيعمل هيكل موقع صغير جاهز (HTML + CSS + JS) بالعربي والإنجليزي،
 # وأحمد يعدّل عليه بعد كده. ده خطوة أولى بس.
 
+import html
 import os
 import re
 
@@ -14,13 +15,27 @@ def _valid_name(name):
     return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name or ""))
 
 
-def create_site(name, title=None):
-    """يعمل موقع جديد في sites/<name>/ ويرجّع مساره، أو None لو الاسم غلط."""
+def create_site(name, title=None, confirm_func=None):
+    """يعمل موقع جديد في sites/<name>/ ويرجّع مساره، أو None لو الاسم غلط.
+    لو الموقع موجود أصلًا: بيسأل عن تأكيد قبل الكتابة فوقه (بـ confirm_func)،
+    ولو مفيش دالة تأكيد بيرفض الكتابة فوقه ويرجّع المجلد زي ما هو —
+    عشان تعديلات أحمد متضيعش بصمت.
+    العنوان بيتهرّب (escape) قبل ما يتحط في الـ HTML."""
     if not _valid_name(name):
         print("جارفيس: اسم الموقع لازم حروف أو أرقام أو شرطة بس، مثلًا: mysite")
         return None
-    title = title or name
+    title = html.escape(title or name)
     folder = os.path.join(BASE, name)
+    existing = os.path.join(folder, "index.html")
+    if os.path.isfile(existing):
+        overwrite = False
+        if confirm_func is not None:
+            answer = confirm_func(
+                "جارفيس: الموقع ده موجود أصلًا — أكتب فوقه؟ (نعم/لا): ").strip().lower()
+            overwrite = answer in ("نعم", "yes", "y")
+        if not overwrite:
+            print(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")
+            return folder
     os.makedirs(folder, exist_ok=True)
 
     index = f"""<!DOCTYPE html>
@@ -54,8 +69,9 @@ button { padding: 12px 24px; font-size: 18px; cursor: pointer; border: 0; border
         with open(os.path.join(folder, fname), "w", encoding="utf-8") as f:
             f.write(content)
     print(f"جارفيس: عملت الموقع في {folder}")
-    print("جارفيس: عشان تشوفه، اكتب في التيرمينال من جوه المجلد: python -m http.server 8000")
-    print("جارفيس: وبعدين افتح في المتصفح: http://localhost:8000")
+    print("جارفيس: عشان تشوفه، اكتب في التيرمينال من جوه المجلد: python -m http.server 8080")
+    print("جارفيس: وبعدين افتح في المتصفح: http://localhost:8080")
+    print("جارفيس: (المنفذ 8080 عشان الباك-إند شغال على 8000 — متشغلهمش على نفس المنفذ.)")
     return folder
 
 

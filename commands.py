@@ -12,8 +12,49 @@ import sys
 import webbrowser
 
 # ملفات محمية: جارفيس مش هيمسحها أبدًا، حتى لو اتقالت له.
-PROTECTED = {"jarvis.py", "commands.py", "webdev.py", "knowledge.txt",
-             "README.md", "requirements.txt", "tools.json", "learn_skill.py"}
+# القايمة دي بأسامي الملفات (basename) لكل ملفات المشروع — مش بس الكود،
+# كمان البيانات والنموذج والاختبارات والتوثيق. المقارنة بتتم بعد
+# casefold() وتجريد النقط/المسافات الزايدة (ويندوز بيتجاهلها).
+PROTECTED = {
+    # جذر المشروع
+    "jarvis.py", "commands.py", "webdev.py", "knowledge.txt",
+    "readme.md", "requirements.txt", "license", "fixes.md",
+    "review.md", "testing.md", "push_to_github.md", ".gitignore",
+    # الباك-إند
+    "app.py",
+    # الشبكة العصبية + بياناتها + النموذج
+    "model.py", "train.py", "retrain.py", "__init__.py",
+    "model.npz", "intents.csv",
+    # المهارات
+    "learn_skill.py", "tools.json",
+    # التشغيل التلقائي
+    "hud.html", "install_startup.py", "uninstall_startup.py",
+    # الاختبارات
+    "test_jarvis.py", "test_neural_net.py", "test_startup.py",
+}
+
+# مجلد المشروع الحقيقي — المسح مسموح جواه بس، مش من مجلد التشغيل (cwd).
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# نتيجة آخر أمر اتعاملنا معاه: النية الحقيقية + نجح ولا لأ.
+# jarvis.py بيسجّل منها في السجل (مش "command" ومش yes على طول).
+LAST_OUTCOME = {"intent": None, "success": False}
+# اتقالت كلمة إيقاف أثناء سؤال الموافقة؟ jarvis.py بينيّم جارفيس ساعتها.
+STOP_REQUESTED = False
+
+
+def _normalize_name(name):
+    """يطبّع اسم ملف زي ما ويندوز بيشوفه: بلا مسافات/نقط زايدة في الآخر،
+    وبحروف صغيرة — عشان "JARVIS.PY" و"jarvis.py." يتعرفوا كـ jarvis.py."""
+    n = (name or "").strip().strip('"').strip("'").strip()
+    while n.endswith(".") or n.endswith(" "):
+        n = n[:-1]
+    return n.casefold()
+
+
+def _record_outcome(intent, success):
+    LAST_OUTCOME["intent"] = intent
+    LAST_OUTCOME["success"] = bool(success)
 
 
 def _open_url(url, label_ar, label_en, lang):
@@ -27,12 +68,18 @@ def _open_url(url, label_ar, label_en, lang):
 
 def _ask_approval(lang, what_ar, what_en, input_func):
     """يسأل عن الموافقة قبل أي أمر خطير، ويرجّع True بس لو قال نعم/yes."""
+    global STOP_REQUESTED
     print("جارفيس: ⚠️ " + (f"أمر خطير: {what_ar}" if lang == "ar" else f"Dangerous command: {what_en}"))
     if lang == "ar":
         print("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. اكتب (نعم) عشان أوافق، أو (لا) عشان ألغي.")
     else:
         print("جارفيس: This can change or delete something on your PC. Type (yes) to approve, or (no) to cancel.")
     answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
+    if answer in ("قف", "stop"):
+        STOP_REQUESTED = True
+        print("جارفيس:", "وقفت. أنا نايم تاني — اكتب جارفيس عشان تصحيني." if lang == "ar"
+              else "Stopped. Sleeping again — type jarvis to wake me.")
+        return False
     if answer in ("نعم", "yes", "y"):
         return True
     print("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
@@ -40,21 +87,25 @@ def _ask_approval(lang, what_ar, what_en, input_func):
 
 
 def _safe_delete(filename, lang):
-    """يمسح ملف — بس بعد الموافقة، وبس جوه مجلد المشروع، ومش الملفات المحمية."""
-    name = os.path.basename(filename.strip().strip('"').strip("'"))
-    if not name or name in PROTECTED or ".." in filename or "/" in filename or "\\" in filename:
+    """يمسح ملف — بس بعد الموافقة، وبس جوه مجلد المشروع (BASE_DIR)، ومش الملفات المحمية.
+    يرجّع True لو اتمسح (أو مش موجود أصلًا)، وFalse لو مرفوض كملف محمي أو فشل المسح."""
+    raw = (filename or "").strip().strip('"').strip("'")
+    name = _normalize_name(raw)
+    if (not name or name in PROTECTED or name.startswith(".")
+            or ".." in raw or "/" in raw or "\\" in raw):
         print("جارفيس:", "رفضت: الاسم ده محمي أو مش مسموح أمسحه." if lang == "ar" else "Refused: that name is protected or not allowed.")
-        return True
-    path = os.path.join(os.getcwd(), name)
+        return False
+    path = os.path.join(BASE_DIR, name)
     if not os.path.exists(path):
         print("جارفيس:", f"الملف {name} مش موجود أصلًا." if lang == "ar" else f"File {name} does not exist.")
         return True
     try:
         os.remove(path)
         print("جارفيس:", f"مسحت الملف {name}." if lang == "ar" else f"Deleted file {name}.")
+        return True
     except Exception as e:  # noqa: BLE001
         print("جارفيس:", "مقدرتش أمسحه:" if lang == "ar" else "Could not delete it:", e)
-    return True
+        return False
 
 
 def handle_command(text, lang, input_func):
@@ -66,10 +117,12 @@ def handle_command(text, lang, input_func):
     # ---------- أوامر آمنة SAFE — بتتنفذ على طول ----------
     if "افتح يوتيوب" in text or "open youtube" in low or "youtube" in low and "افتح" in text:
         _open_url("https://www.youtube.com", "فتحت يوتيوب.", "Opened YouTube.", lang)
+        _record_outcome("open_youtube", True)
         return True
     if "افتح المدونة" in text or "open blog" in low or "افتح مدونة" in text:
         _open_url("https://englishfromzero-ahmed.blogspot.com/",
                   "فتحت مدونتك: English From Zero.", "Opened your blog: English From Zero.", lang)
+        _record_outcome("open_blog", True)
         return True
     if "افتح كروم" in text or "open chrome" in low:
         try:
@@ -80,17 +133,21 @@ def handle_command(text, lang, input_func):
             print("جارفيس:", "فتحت كروم." if lang == "ar" else "Opened Chrome.")
         except Exception as e:  # noqa: BLE001
             print("جارفيس:", "مقدرتش أفتح كروم:" if lang == "ar" else "Could not open Chrome:", e)
+        _record_outcome("open_chrome", True)
         return True
     if "افتح جوجل" in text or "open google" in low:
         _open_url("https://www.google.com", "فتحت جوجل.", "Opened Google.", lang)
+        _record_outcome("open_google", True)
         return True
     if "الساعة" in text or "what time" in low or "time" in low and "what" in low:
         now = datetime.datetime.now().strftime("%H:%M")
         print("جارفيس:", f"الساعة دلوقتي {now}." if lang == "ar" else f"The time is {now}.")
+        _record_outcome("tell_time", True)
         return True
     if "التاريخ" in text or "what is the date" in low or "today's date" in low:
         today = datetime.date.today().isoformat()
         print("جارفيس:", f"النهاردة {today}." if lang == "ar" else f"Today is {today}.")
+        _record_outcome("tell_date", True)
         return True
     if "ارفع الصوت" in text or "علي الصوت" in text or "volume up" in low:
         try:
@@ -100,6 +157,7 @@ def handle_command(text, lang, input_func):
         except ImportError:
             print("جارفيس:", "مكتبة pyautogui مش مثبّتة. شغّل: pip install pyautogui" if lang == "ar"
                   else "pyautogui is not installed. Run: pip install pyautogui")
+        _record_outcome("volume_up", True)
         return True
     if "سكرين شوت" in text or "screenshot" in low:
         try:
@@ -111,9 +169,11 @@ def handle_command(text, lang, input_func):
         except ImportError:
             print("جارفيس:", "مكتبة pyautogui مش مثبّتة. شغّل: pip install pyautogui" if lang == "ar"
                   else "pyautogui is not installed. Run: pip install pyautogui")
+        _record_outcome("screenshot", True)
         return True
     if "افتح مجلد" in text or "open folder" in low or "افتح المجلد" in text:
         print("جارفيس:", f"المجلد الحالي هو: {os.getcwd()}" if lang == "ar" else f"Current folder is: {os.getcwd()}")
+        _record_outcome("open_folder", True)
         return True
 
     # ---------- أوامر خطيرة DANGEROUS — لازم موافقة "نعم" أولًا ----------
@@ -122,9 +182,12 @@ def handle_command(text, lang, input_func):
         if not filename:
             print("جارفيس:", "امسح ملف إيه؟ اكتب مثلًا: امسح ملف test.txt" if lang == "ar"
                   else "Delete which file? Example: delete file test.txt")
+            _record_outcome("delete_file", False)
             return True
         if _ask_approval(lang, f"مسح الملف {filename}", f"delete file {filename}", input_func):
-            _safe_delete(filename, lang)
+            _record_outcome("delete_file", _safe_delete(filename, lang))
+        else:
+            _record_outcome("delete_file", False)
         return True
     if "ثبت برنامج" in text or "install program" in low or "install app" in low:
         # حتى بعد الموافقة، النسخة دي بتطبع الأمر بس ومش بتنفذ تثبيت لوحدها.
@@ -132,11 +195,17 @@ def handle_command(text, lang, input_func):
         if _ask_approval(lang, "تثبيت برنامج على جهازك", "install a program on your PC", input_func):
             print("جارفيس:", "تمام، وافقت. على ويندوز التثبيت بيكون بـ winget أو من الموقع الرسمي — قولي اسم البرنامج وأنا أجيبلك الأمر الصح." if lang == "ar"
                   else "OK, approved. On Windows install with winget or the official site — tell me the program name and I will give you the exact command.")
+            _record_outcome("install_program", True)
+        else:
+            _record_outcome("install_program", False)
         return True
     if "غير اعدادات" in text or "change system settings" in low:
         if _ask_approval(lang, "تغيير إعدادات النظام", "change system settings", input_func):
             print("جارفيس:", "تمام، وافقت. قولي الإعداد اللي عايز تغيّره بالظبط، وأنا أقولك الخطوات قبل ما ننفذ أي حاجة." if lang == "ar"
                   else "OK, approved. Tell me exactly which setting, and I will show the steps before we change anything.")
+            _record_outcome("change_settings", True)
+        else:
+            _record_outcome("change_settings", False)
         return True
 
     return False
