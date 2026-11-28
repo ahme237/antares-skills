@@ -16,16 +16,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY = os.path.join(HERE, "tools.json")
 
 # مكتبات معروفة لمهام شائعة — من PyPI بس، مش روابط عشوائية.
+# (V2-L3) كل حزمة مثبّتة بإصدار معروف: pyautogui/pyttsx3/Pillow من
+# requirements.txt، وPyPDF2==3.0.1 وopenpyxl==3.1.5 أحدث إصدار منشور
+# على PyPI وقت الكتابة (28 نوفمبر 2026 — اتأكد بـ pip index versions).
+# الصيغة: (اسم الحزمة، أمر التثبيت المثبّت، اسم الاستيراد، الوصف).
 KNOWN = {
-    "screenshot": ("pyautogui", "pyautogui", "لقطة شاشة وتحريك الماوس"),
-    "سكرين شوت": ("pyautogui", "pyautogui", "لقطة شاشة وتحريك الماوس"),
-    "صوت": ("pyttsx3", "pyttsx3", "تحويل النص لصوت على الجهاز"),
-    "voice": ("pyttsx3", "pyttsx3", "تحويل النص لصوت على الجهاز"),
-    "pdf": ("PyPDF2", "PyPDF2", "قراءة ملفات PDF"),
-    "excel": ("openpyxl", "openpyxl", "قراءة وكتابة ملفات Excel"),
-    "إكسل": ("openpyxl", "openpyxl", "قراءة وكتابة ملفات Excel"),
-    "صور": ("Pillow", "PIL", "التعامل مع الصور"),
-    "image": ("Pillow", "PIL", "التعامل مع الصور"),
+    "screenshot": ("pyautogui", "pyautogui==0.9.54", "pyautogui", "لقطة شاشة وتحريك الماوس"),
+    "سكرين شوت": ("pyautogui", "pyautogui==0.9.54", "pyautogui", "لقطة شاشة وتحريك الماوس"),
+    "صوت": ("pyttsx3", "pyttsx3==2.90", "pyttsx3", "تحويل النص لصوت على الجهاز"),
+    "voice": ("pyttsx3", "pyttsx3==2.90", "pyttsx3", "تحويل النص لصوت على الجهاز"),
+    "pdf": ("PyPDF2", "PyPDF2==3.0.1", "PyPDF2", "قراءة ملفات PDF"),
+    "excel": ("openpyxl", "openpyxl==3.1.5", "openpyxl", "قراءة وكتابة ملفات Excel"),
+    "إكسل": ("openpyxl", "openpyxl==3.1.5", "openpyxl", "قراءة وكتابة ملفات Excel"),
+    "صور": ("Pillow", "Pillow==10.2.0", "PIL", "التعامل مع الصور"),
+    "image": ("Pillow", "Pillow==10.2.0", "PIL", "التعامل مع الصور"),
 }
 
 
@@ -131,8 +135,8 @@ def handle_learn_request(text, lang, input_func):
         print("جارفيس:", f"مش عارف مكتبة جاهزة لـ '{wanted}' لسه. قولي المهمة بالظبط وأنا أدور معاك، ومش هثبّت أي حاجة من غير موافقتك." if lang == "ar"
               else f"I do not know a ready library for '{wanted}' yet. Tell me the exact task and we will look together; I will not install anything without your approval.")
         return True
-    package, import_name, what = KNOWN[key]
-    cmd = f"pip install {package}"
+    package, pip_spec, import_name, what = KNOWN[key]
+    cmd = f"pip install {pip_spec}"
     print("جارفيس:", f"المهارة '{wanted}' مش موجودة. أقترح مكتبة {package} ({what})." if lang == "ar"
           else f"Skill '{wanted}' is missing. I suggest library {package} ({what}).")
     print("جارفيس:", f"أمر التثبيت هو: {cmd}" if lang == "ar" else f"The install command is: {cmd}")
@@ -145,8 +149,8 @@ def handle_learn_request(text, lang, input_func):
     if answer not in ("نعم", "yes", "y"):
         print("جارفيس:", "تمام، ملغية. مفيش أي حاجة اتثبّتت." if lang == "ar" else "OK, cancelled. Nothing was installed.")
         return True
-    print("جارفيس:", f"بنثبّت {package}..." if lang == "ar" else f"Installing {package}...")
-    result = subprocess.run([sys.executable, "-m", "pip", "install", package],
+    print("جارفيس:", f"بنثبّت {pip_spec}..." if lang == "ar" else f"Installing {pip_spec}...")
+    result = subprocess.run([sys.executable, "-m", "pip", "install", pip_spec],
                             capture_output=True, text=True, timeout=300)
     if result.returncode != 0:
         print("جارفيس:", "التثبيت فشل. جرّب الأمر بنفسك في التيرمينال:" if lang == "ar"

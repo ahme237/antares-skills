@@ -17,6 +17,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# V2-M1: الباك-إند بقى يطلب توكن — الاختبارات القديمة دي بتنادي من غير توكن،
+# فبنلغي الفحص هنا (اختبار التوكن نفسه في tests/test_fixes_v2c.py).
+os.environ.setdefault("JARVIS_NO_AUTH", "1")
+
 import jarvis  # noqa: E402
 import webdev  # noqa: E402
 from backend.app import Handler, is_dangerous_command  # noqa: E402

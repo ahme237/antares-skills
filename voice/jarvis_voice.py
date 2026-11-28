@@ -1,13 +1,20 @@
 # voice/jarvis_voice.py — حلقة الصوت بتاعة جارفيس v2
 # التدفق: صحيان (تسقيفة مزدوجة أو "يا جارفيس") -> "نعم يا أحمد؟"
 # -> استماع -> تنفيذ عبر jarvis.main نفسه -> رد صوتي
-# -> 10 ثواني سكوت بيرجعوه نايم تاني -> صحيان من جديد.
+# -> 5 ثواني سكوت بيرجعوه نايم تاني -> صحيان من جديد.
 # "قف" (صوت أو كتابة) بتوقف كل حاجة — حتى الصوت.
 #
 # نقطة أمان أساسية: الحلقة دي مش بتنفذ أي أمر بنفسها. هي بس بتترجم
 # الصوت لنص وبتديه لـ jarvis.main، فكل بوابات الأمان زي ما هي:
-# الأوامر الخطيرة لسه لازم "نعم" منطوقة صراحة، والصوت مش بيعدّي
+# الأوامر الخطيرة لسه لازم موافقة منطوقة صراحة، والصوت مش بيعدّي
 # فلتر الباك-إند ولا بوابة الموافقة أبدًا.
+#
+# تحذير باقي (V2-H1): مفيش تمييز للمتكلم — جارفيس مبيقدرش يعرف إن اللي
+# بيتكلم هو أحمد ولا التلفزيون ولا شخص تاني قرب المايك. عشان كده الأوامر
+# الخطيرة في وضع الصوت لازم عبارة تأكيد أطول ("نعم، متأكد" مش "نعم" بس)،
+# ونافذة البقاء صاحي بعد الرد 5 ثواني بس. ومع كده صوت من التلفزيون لسه
+# ممكن يعدّي — للأوامر الخطيرة استخدم الوضع النصي، ووطّي/اكتم التلفزيون
+# وأنت بتستخدم وضع الصوت.
 
 import os
 import sys
@@ -22,6 +29,9 @@ from voice.speak import Speaker  # noqa: E402
 from voice.wake import ClapMicListener, is_voice_wake  # noqa: E402
 
 FOLLOW_UP_TIMEOUT = 10  # ثواني سكوت بعد الرد — وبعدها جارفيس ينام تاني
+# V2-H1: في وضع الصوت النافذة أقصر — 5 ثواني بس، عشان صوت غريب
+# (تلفزيون/حد تاني) ميلحقش يدي أوامر بعد ما أحمد يسكت.
+VOICE_FOLLOW_UP_TIMEOUT = 5
 WAKE_LISTEN_CHUNK = 4   # ثواني استماع لكل محاولة صحيان بكلمة
 
 WAKE_GREETING_AR = "نعم يا أحمد؟ أنا صاحي. اديني مهمة."
@@ -48,6 +58,10 @@ class VoiceSession:
         # بنوصّلها للصوت هنا، وبنرجّعها في close().
         self._prev_announce = commands.ANNOUNCE
         commands.ANNOUNCE = lambda text: self._speak_fn(text, jarvis.detect_lang(text))
+        # V2-H1: وضع الصوت بيشغّل الموافقة المشددة في commands.py
+        # ("نعم، متأكد" بدل "نعم") — وبنرجّع الوضع اللي كان في close().
+        self._prev_voice_mode = commands.VOICE_MODE
+        commands.set_voice_mode(True)
         self._first_input = True   # أول إدخال لـ jarvis.main = "جارفيس" (صحيان خلص)
         self._sleeping = False     # جارفيس نايم جوّه jarvis.main؟ (بعد "قف"/سكوت)
         self._clap_listener = None
@@ -85,6 +99,7 @@ class VoiceSession:
 
     def close(self):
         commands.ANNOUNCE = self._prev_announce
+        commands.set_voice_mode(self._prev_voice_mode)
         if self._clap_listener is not None:
             self._clap_listener.close()
             self._clap_listener = None
@@ -94,26 +109,28 @@ class VoiceSession:
     def _voice_input(self, prompt=""):
         """دالة الإدخال اللي jarvis.main بيناديها.
         أول مرة: "جارفيس" (الصحيان حصل برّه أصلًا).
-        بعدها: نص منطوق؛ سكوت 10 ثواني -> "قف" (ينام)؛
-        ولو نايم أصلًا وسكت تاني -> "" (جارفيس بيتجاهل الفاضي)."""
+        بعدها: نص منطوق؛ سكوت 5 ثواني -> "قف" (ينام)؛
+        ولو نايم أصلًا وسكت تاني -> "" (جارفيس بيتجاهل الفاضي).
+        نتائج STT الفاضية بتتخطى بحلقة (مش استدعاء متكرر — V2-L11)."""
         if self._first_input:
             self._first_input = False
             return "جارفيس"
-        heard = self._listen_fn(FOLLOW_UP_TIMEOUT)
-        if heard is None:
-            if not self._sleeping:
+        while True:
+            heard = self._listen_fn(VOICE_FOLLOW_UP_TIMEOUT)
+            if heard is None:
+                if not self._sleeping:
+                    self._sleeping = True
+                    return "قف"
+                return ""
+            text = str(heard).strip()
+            if not text:
+                continue
+            low = text.lower()
+            if low in ("قف", "stop"):
                 self._sleeping = True
-                return "قف"
-            return ""
-        text = str(heard).strip()
-        if not text:
-            return self._voice_input(prompt)
-        low = text.lower()
-        if low in ("قف", "stop"):
-            self._sleeping = True
-        else:
-            self._sleeping = False
-        return text
+            else:
+                self._sleeping = False
+            return text
 
     def _voice_print(self, *args):
         """دالة الطباعة اللي jarvis.main بيناديها.
@@ -148,9 +165,11 @@ class VoiceSession:
             self._speak_fn(WAKE_GREETING_AR, "ar")
             self._first_input = True
             self._sleeping = False
+            # التحية اتقالت خلاص هنا — فبنقول لـ jarvis.main ميقولهاش تاني
+            # لما أول إدخال ("جارفيس") يصحّيه (voice_greeting_done=True).
             jarvis.main(input_func=self._voice_input,
                         print_func=self._voice_print,
-                        show_hud=show_hud)
+                        show_hud=show_hud, voice_greeting_done=True)
         except KeyboardInterrupt:
             self.print_func("\nجارفيس: " + GOODBYE_AR)
         finally:

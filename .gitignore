@@ -13,3 +13,15 @@ logs/*.csv
 # موديلات Vosk الصوتية (بتنزل على الجهاز بس — مش كود ومش في الريبو):
 voice/models/vosk-*/
 voice/models/*.zip
+# (V2-M9) حاجات مبتترفعش رغم إن مستندات قديمة ادّعت إنها مرفوعة:
+# النموذج المدرّب (ثنائي — بيتعاد تدريبه من الكود):
+neural_net/model.npz
+# ملفات الوسائط الشخصية — بس عينات المشروع بتفضل:
+media/*
+!media/sample.png
+!media/sample.mp4
+# نسخ احتياطية (محلية بس):
+backups/
+# أسرار الباك-إند وسجله (V2-M1):
+backend/.token
+backend/access.log

@@ -34,8 +34,24 @@ def startup_folder():
                         "Programs", "Startup")
 
 
+def validate_project_path(project_dir):
+    """يرفض مسار مشروع فيه %, " أو & — الحروف دي بتتوسّع/بتتكسر في ملف
+    الـ .bat (V2-L7): %VAR% هتتوسّع لمتغير بيئة عند تسجيل الدخول، و" و&
+    ممكن يكسروا سطر cd أو يحقنوا أمر تاني. يرجّع None لو المسار سليم،
+    أو رسالة رفض واضحة لو فيه حرف ممنوع."""
+    bad = [ch for ch in ('%', '"', '&') if ch in (project_dir or "")]
+    if bad:
+        return ("مسار المشروع فيه حرف ممنوع لملف الـ .bat: "
+                + "، ".join(repr(c) for c in bad) +
+                " — انقل المشروع لمجلد اسمه من غير الحروف دي وحاول تاني.")
+    return None
+
+
 def batch_content(project_dir):
     """محتوى ملف الـ bat اللي هيتحط في Startup."""
+    problem = validate_project_path(project_dir)
+    if problem is not None:
+        raise ValueError(problem)
     return (
         "@echo off\r\n"
         "REM Jarvis autostart — بيفتح جارفيس + شاشة HUD لما ويندوز يشتغل.\r\n"
@@ -52,6 +68,11 @@ def install(startup_dir=None, project_dir=None, input_func=input, print_func=pri
     startup_dir = startup_dir or startup_folder()
     if startup_dir is None:
         print_func("جارفيس: التشغيل التلقائي ده لويندوز بس — جهازك مش ويندوز، مفيش حاجة اتعملت.")
+        return False
+    # (V2-L7) المسار بيتفحص قبل أي كتابة — % و" و& في الـ .bat خطرين.
+    problem = validate_project_path(project_dir)
+    if problem is not None:
+        print_func("جارفيس: " + problem)
         return False
     target = os.path.join(startup_dir, STARTUP_FILENAME)
     print_func("جارفيس: هحط الملف ده في مجلد Startup بتاع ويندوز:")

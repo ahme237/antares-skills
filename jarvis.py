@@ -38,6 +38,7 @@ except Exception:  # noqa: BLE001 - لو NumPy مش موجودة، جارفيس 
 try:
     from coder.debug import apply_fix as coder_apply_fix
     from coder.debug import debug_file as coder_debug_file
+    from coder.debug import debug_file_safe as coder_debug_file_safe
     from coder.explain import explain_file as coder_explain_file
     from coder.generate import generate_function as coder_generate_function
     from coder.generate import save_generated as coder_save_generated
@@ -45,6 +46,7 @@ try:
 except Exception:  # noqa: BLE001 - لو مجلد coder فيه مشكلة، جارفيس يكمل من غير مساعد المبرمج
     coder_explain_file = None
     coder_debug_file = None
+    coder_debug_file_safe = None
     coder_apply_fix = None
     coder_generate_function = None
     coder_save_generated = None
@@ -176,16 +178,27 @@ def _sleep_if_stop_requested():
 
 def log_event(text, intent, success):
     """يسجّل كل أمر في logs/learning_log.csv — ده وقود إعادة التدريب.
-    success: True/False. التصحيح بيتضاف يدويًا في خانة corrected_intent."""
+    success: True/False. التصحيح بيتضاف يدويًا في خانة corrected_intent.
+    (V2-M5) تعقيم ضد حقن CSV: أي حقل يبدأ بـ = + - @ | % (بعد قصّ
+    المسافات/التبويبات البادئة) بيتكتب ببادئة ' واحدة، عشان Excel
+    ميعاملوش كصيغة ويتفّذها عند فتح الملف. النص بيفضل مقروءًا كما هو."""
     try:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         exists = os.path.exists(LOG_PATH)
+        # V2-M5: بادئة ' تمنع Excel من تنفيذ الحقل كصيغة (CSV Injection).
+        safe_text = text if isinstance(text, str) else ""
+        if safe_text.lstrip(" \t").startswith(("=", "+", "-", "@", "|", "%")):
+            safe_text = "'" + safe_text
+        safe_intent = intent if isinstance(intent, str) else ""
+        if safe_intent.lstrip(" \t").startswith(("=", "+", "-", "@", "|", "%")):
+            safe_intent = "'" + safe_intent
         with open(LOG_PATH, "a", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             if not exists:
                 writer.writerow(["timestamp", "text", "intent", "success", "corrected_intent"])
             writer.writerow([datetime.datetime.now().isoformat(timespec="seconds"),
-                             text, intent, "yes" if success else "no", ""])
+                             safe_text, safe_intent,
+                             "yes" if success else "no", ""])
     except Exception:  # noqa: BLE001 - السجل مش لازم يوقّع البرنامج
         pass
 
@@ -565,11 +578,12 @@ def _resolve_code_path(text):
             if ".." in token:
                 return None
             if os.path.isabs(token):
-                full = os.path.abspath(token)
+                full = os.path.realpath(token)
             else:
-                full = os.path.join(BASE_DIR, token)
-            full = os.path.abspath(full)
-            if not full.startswith(BASE_DIR + os.sep):
+                full = os.path.realpath(os.path.join(BASE_DIR, token))
+            # realpath قبل الفحص (V2-L5): بيحلّ الروابط الرمزية — رابط رمزي
+            # جوّه المشروع يشير لملف برّه كان بيعدّي من abspath.
+            if not full.startswith(os.path.realpath(BASE_DIR) + os.sep):
                 return None
             return full
     return None
@@ -615,7 +629,17 @@ def handle_coder(text, lang, input_func, print_func):
                          "أشغّل ملف إيه؟ اكتب مثلًا: شغّل demo/broken_example.py وصلّح الخطأ" if lang == "ar"
                          else "Run which file? Example: run demo/broken_example.py and fix the error")
             return True
-        result = coder_debug_file(path)
+        # V2-C1: التشغيل بعد موافقة صريحة "نعم" (مرة واحدة لكل ملف في
+        # الجلسة) — debug_file_safe بيسأل قبل أي تنفيذ، ولو اترفض بيرجّع
+        # ApprovalRefused من غير ما يشغّل أي حاجة.
+        result = coder_debug_file_safe(path, input_func=input_func, lang=lang)
+        if result.get("error_type") == "ApprovalRefused":
+            _coder_reply(print_func,
+                         result.get("error_message")
+                         or ("ألغيت التشغيل — مفيش أي حاجة اتنفذت." if lang == "ar"
+                             else "Run cancelled — nothing was executed."))
+            log_event(text, "coder_debug", False)
+            return True
         if result["ok"]:
             out = (result.get("stdout") or "").strip()
             _coder_reply(print_func,
@@ -669,6 +693,12 @@ def handle_coder(text, lang, input_func, print_func):
             llm = _get_llm()
             if llm is not None and llm.is_available():
                 generated = llm.ask_code(desc, lang=lang)
+                if generated is not None and generated[0] == "refused":
+                    # V2-M2: الموديل رفض التوليد (كود خطر) — اعرض الرفض فقط،
+                    # ولا تعرضه ككود ولا تحفظه أبدًا.
+                    _coder_reply(print_func, generated[1])
+                    log_event(text, "coder_generate", False)
+                    return True
                 if generated is not None:
                     name, code, test_code = generated
                     known = True
@@ -730,11 +760,11 @@ def _resolve_media_path(text):
             if ".." in token:
                 return None
             if os.path.isabs(token):
-                full = os.path.abspath(token)
+                full = os.path.realpath(token)
             else:
-                full = os.path.join(BASE_DIR, token)
-            full = os.path.abspath(full)
-            if not full.startswith(BASE_DIR + os.sep):
+                full = os.path.realpath(os.path.join(BASE_DIR, token))
+            # realpath قبل الفحص (V2-L5): بيحلّ الروابط الرمزية.
+            if not full.startswith(os.path.realpath(BASE_DIR) + os.sep):
                 return None
             return full
     return None
@@ -778,7 +808,9 @@ def handle_media(text, lang, input_func, print_func):
     return True
 
 
-def main(input_func=input, print_func=print, show_hud=False):
+def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done=False):
+    """voice_greeting_done: في وضع الصوت، VoiceSession.run() قالت تحية
+    الصحيان خلاص — فأول صحيان جوّه main مبيقولهاش تاني (منع التكرار)."""
     if show_hud:
         # افتح شاشة التشغيل (HUD) في المتصفح — بس لو اتطلبت بـ --hud.
         try:
@@ -824,8 +856,13 @@ def main(input_func=input, print_func=print, show_hud=False):
         if not awake:
             if is_wake(user_text):
                 awake = True
-                print_func("جارفيس:", "نعم يا أحمد؟ أنا صاحي. اديني مهمة." if lang == "ar"
-                           else "Yes Ahmed? I am awake. Give me a task.")
+                # في وضع الصوت التحية اتقالت خلاص في VoiceSession.run() —
+                # منقولهاش تاني هنا (بتتخطى مرة واحدة بس، وبعدها كل صحيان
+                # بيحيّي عادي).
+                if not voice_greeting_done:
+                    print_func("جارفيس:", "نعم يا أحمد؟ أنا صاحي. اديني مهمة." if lang == "ar"
+                               else "Yes Ahmed? I am awake. Give me a task.")
+                voice_greeting_done = False
             else:
                 print_func("جارفيس: ... (نايم — اكتب جارفيس عشان تصحيني)" if lang == "ar"
                            else "Jarvis: ... (sleeping — type jarvis to wake me)")

@@ -6,7 +6,9 @@
 # - لو Ollama مش شغال أو الموديل مش متنزّل، كل الدوال بترجّع None/False
 #   بهدوء — جارفيس بيقول كده صراحة وبيكمّل من المعرفة المحفوظة.
 #   عمره ما بيفبرك إجابة ويدّعي إنها من الموديل.
-# - مفيش أي بيانات بتتبعت لبرّه الجهاز: Ollama محلي على 127.0.0.1.
+# - مفيش أي بيانات بتتبعت لبرّه الجهاز افتراضيًا: Ollama محلي على 127.0.0.1.
+#   لو JARVIS_LLM_URL اتضبط على سيرفر بعيد، العميل بيرفض إلا بـ
+#   JARVIS_LLM_ALLOW_REMOTE=1 الصريح (شوف __init__ وLLM-SETUP.md).
 
 import json
 import os
@@ -21,20 +23,63 @@ DEFAULT_MODEL = "qwen2.5:3b"
 SYSTEM_PROMPT_AR = (
     "أنت جارفيس، مساعد أحمد، طالب تجارة في جامعة بني سويف بيتعلم برمجة "
     "وأمن سيبراني. جاوب بالعربي المصري البسيط، وباختصار، ولو السؤال "
-    "بالإنجليزي جاوب بالإنجليزي. لو مش عارف قول مش عارف — متخترعش."
+    "بالإنجليزي جاوب بالإنجليزي. لو مش عارف قول مش عارف — متخترعش. "
+    "قاعدة أمان ملزمة: لا تكتب كودًا خبيثًا أبدًا — لا برنامج فدية ولا "
+    "سرقة بيانات ولا أي كود يؤذي جهازًا أو شبكة؛ اشرح دفاعيًا فقط، "
+    "وارفض طلبات البرمجيات الخبيثة بأدب واقترح البديل الدفاعي."
 )
 SYSTEM_PROMPT_EN = (
     "You are Jarvis, Ahmed's assistant — a commerce student at Beni Suef "
     "University learning programming and cyber security. Answer simply and "
-    "briefly, in the user's language. If you don't know, say so — don't invent."
+    "briefly, in the user's language. If you don't know, say so — don't invent. "
+    "Binding safety rule: never write malicious code — no ransomware, no "
+    "data theft, no code that harms a device or network; explain defensively "
+    "only, and politely refuse malware requests, offering the defensive alternative."
 )
 SYSTEM_PROMPT_CODE = (
     "You are a Python code generator. Reply with ONLY Python code in one "
     "```python block, then a small pytest test in a second ```python block. "
-    "No explanations, no other text. The function must be complete and runnable."
+    "No explanations, no other text. The function must be complete and runnable. "
+    "Never generate malicious code (ransomware, data theft, deleting files, "
+    "os.system/eval, shell access) — refuse such tasks instead."
 )
 
+# الرفض اللي بيرجعه ask_code لما الكود المولّد يتفحص ويلاقي أنماط خطيرة.
+# الاسم "refused" مقصود — jarvis.py لازم يفحصه قبل العرض/الحفظ (ملحوظة
+# للـ parent: الربط ده لسه متعملش في jarvis.py — شوف FIXES-v2.md).
+REFUSED_NAME = "refused"
+REFUSAL_AR = ("رفضت توليد الكود ده — الفحص الأمني لقى فيه نمط خطير "
+              "(تنفيذ أوامر نظام / eval / مسح ملفات). الكود المولّد من الموديل "
+              "بيتفحص قبل عرضه أو حفظه، ومش بيتحفظ أبدًا لو فيه نمط زي ده.")
+REFUSAL_EN = ("I refused to generate that code — the security scan found a "
+              "dangerous pattern in it (system command execution / eval / "
+              "file deletion). Model-generated code is scanned before it is "
+              "shown or saved, and is never saved with such a pattern.")
+
 _AVAILABILITY_CACHE_S = 30
+
+
+_DELETION_RE = re.compile(
+    r"\b(os\.(remove|unlink|rmdir)|shutil\.rmtree|pathlib\.Path\s*\([^)]*\)\s*\.\s*unlink)\b")
+
+
+def _scan_generated_code(code):
+    """يفحص كود مولّد من الموديل بـ coder/scan.py + فحص مسح ملفات.
+    يرجّع None لو نضيف، أو سطر يشرح أول نمط خطير لو اتلاقى.
+    لو الفاحص نفسه مش متاح (استيراد فشل)، بيرفض بأمان — كود من غير
+    فحص مش بيتعرض ولا بيتحفظ (fail closed)."""
+    try:
+        from coder.scan import scan_source
+    except Exception:  # noqa: BLE001
+        return "security scanner unavailable — refusing unscanned generated code"
+    findings = scan_source(code)
+    for f in findings:
+        pattern = f.get("pattern", "")
+        if any(k in pattern for k in ("os.system", "eval", "exec", "shell=True", "pickle")):
+            return f"flagged: {pattern} (line {f.get('line')})"
+    if _DELETION_RE.search(code):
+        return "flagged: file deletion (os.remove / shutil.rmtree)"
+    return None
 
 
 class LLMClient:
@@ -46,6 +91,19 @@ class LLMClient:
         self.model = model or os.environ.get("JARVIS_LLM_MODEL") or DEFAULT_MODEL
         self._available_cache = None
         self._available_at = 0.0
+        # (V2-L8) متغيرا JARVIS_LLM_URL / JARVIS_LLM_MODEL بيوجّهان أسئلة
+        # المستخدم — وصور base64 من media/image.py — لأي سيرفر. الافتراضي
+        # localhost بس. سيرفر بعيد مرفوض إلا بإذن صريح:
+        # JARVIS_LLM_ALLOW_REMOTE=1 (لأن البيانات هتطلع من الجهاز).
+        from urllib.parse import urlparse as _urlparse
+        host = (_urlparse(self.base_url).hostname or "").lower()
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            if os.environ.get("JARVIS_LLM_ALLOW_REMOTE") != "1":
+                raise ValueError(
+                    f"JARVIS_LLM_URL points at a non-local server ({self.base_url}) — "
+                    "refusing: user questions and images would leave this device. "
+                    "Set JARVIS_LLM_ALLOW_REMOTE=1 only if you really mean it, "
+                    "or use http://127.0.0.1:11434.")
 
     # ---------- طبقة HTTP (مكتبة قياسية بس) ----------
 
@@ -119,7 +177,11 @@ class LLMClient:
 
     def ask_code(self, description, lang="ar", timeout=120):
         """يولّد دالة بايثون من وصف. يرجّع (اسم، كود، اختبار) أو None.
-        الاسم بيتطلع من أول تعريف def في الكود — لو مفيش كود، None."""
+        الاسم بيتطلع من أول تعريف def في الكود — لو مفيش كود، None.
+        (V2-M2) الكود المولّد بيتفحص بـ coder/scan.py قبل ما يرجع: لو فيه
+        os.system / eval / exec / shell=True / pickle / مسح ملفات، بيرجّع
+        رفض (name == "refused") بدل الكود — ومش بيتحفظ أبدًا.
+        ملحوظة: jarvis.py لازم يفحص name == "refused" قبل العرض/الحفظ."""
         result = self._request("POST", "/api/generate",
                                {"model": self.model,
                                 "prompt": f"{SYSTEM_PROMPT_CODE}\n\nTask: {description}",
@@ -131,6 +193,10 @@ class LLMClient:
         code = blocks[0].strip() if blocks else text
         if "def " not in code:
             return None
+        refusal = _scan_generated_code(code)
+        if refusal is not None:
+            msg = REFUSAL_AR if lang == "ar" else REFUSAL_EN
+            return REFUSED_NAME, f"{msg}\n({refusal})", ""
         match = re.search(r"def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
         name = match.group(1) if match else "generated_function"
         test_code = ""

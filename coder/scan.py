@@ -154,14 +154,22 @@ def scan_file(path):
 
 
 def format_findings(findings, path=""):
-    """ينسّق المشاكل كتقرير عربي قصير (من غير أي كود هجومي)."""
+    """ينسّق المشاكل كتقرير عربي قصير (من غير أي كود هجومي).
+    (V2-L9) حدود صادقة: الفاحص ده أداة توعية مش ضمان — بيفوّت أنماط زي
+    الاستيراد باسم مستعار (import os as o; o.system(...))، وshell=True
+    الممرر عبر متغير مش قيمة ثابتة، وsubprocess.call (بيفحص run بس)،
+    وأي كود مبني ديناميكيًا. «نضيف» معناها «مفيش نمط معروف اتلاقى»،
+    مش «الكود آمن 100%»."""
     title = f"فحص أمان {path}:" if path else "فحص الأمان:"
+    limits = ("ملحوظة: الفحص ده أداة توعية مش ضمان — بيفوّت الاستيراد باسم "
+              "مستعار (import os as o)، وshell=True عبر متغير، وsubprocess.call.")
     if not findings:
         return (f"{title}\nنضيف ✅ — مفيش أنماط خطيرة معروفة في الملف. "
-                "ده مش ضمان 100%، بس الكود ده عدى كل الفحوصات دي.")
+                "ده مش ضمان 100%، بس الكود ده عدى كل الفحوصات دي.\n" + limits)
     high = sum(1 for f in findings if f["severity"] == "عالية")
     lines = [f"{title}\nلقيت {len(findings)} مشكلة ({high} عالية الخطورة):"]
     for f in findings:
         lines.append(f"• سطر {f['line']} [{f['severity']}] {f['pattern']}: {f['explanation']}")
         lines.append(f"  البديل الآمن: {f['safe']}")
+    lines.append(limits)
     return "\n".join(lines)

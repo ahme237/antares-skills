@@ -39,13 +39,21 @@ def _ffmpeg_available():
     return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
 
+def _safe_path(path):
+    """مسار آمن لـ ffmpeg/ffprobe: لو اسم الملف بيبدأ بـ "-" (زي -vf.mp4)
+    ممكن يتفسّر كخيار — بنحط ./ قدامه (V2-L6)."""
+    if os.path.basename(path).startswith("-"):
+        return os.path.join(".", path)
+    return path
+
+
 def probe_video(path):
     """معلومات الفيديو بـ ffprobe — أو {"error": ...} لو مش متاح/مش فيديو."""
     if not _ffmpeg_available():
         return {"error": "ffmpeg مش مثبّت — ثبّته الأول (شوف MEDIA-SETUP.md)."}
     out, _, code = _run([
         "ffprobe", "-v", "quiet", "-print_format", "json",
-        "-show_format", "-show_streams", path])
+        "-show_format", "-show_streams", "--", _safe_path(path)])
     if code != 0:
         return {"error": "مش قادر أقرأ الملف ده كفيديو — ممكن يكون تالف أو مش فيديو."}
     try:
@@ -75,15 +83,25 @@ def probe_video(path):
         "height": int(video_stream.get("height") or 0),
         "fps": round(fps, 1),
         "codec": video_stream.get("codec_name", "?"),
-        "frames_total": int(video_stream.get("nb_frames") or 0) or None,
+        # (V2-M3) nb_frames ممكن يبقى "N/A" (نص مش رقمي) في بعض الحاويات —
+        # int("N/A") كان بيرمي ValueError ويوقّع جارفيس كله. دلوقتي None.
+        "frames_total": _safe_int_frames(video_stream.get("nb_frames")),
     }
+
+
+def _safe_int_frames(value):
+    """int آمن لـ nb_frames: رقم → رقم، و"N/A"/فارغ/غلط → None."""
+    try:
+        return int(value or 0) or None
+    except (TypeError, ValueError):
+        return None
 
 
 def _extract_frames(path, seconds, tmpdir):
     """يستخرج إطار كل ثانية بـ ffmpeg — يرجّع قايمة مسارات الإطارات."""
     out_pattern = os.path.join(tmpdir, "frame_%03d.png")
     _, _, code = _run([
-        "ffmpeg", "-y", "-v", "error", "-i", path,
+        "ffmpeg", "-y", "-v", "error", "-i", _safe_path(path),
         "-vf", f"fps=1,scale=640:-1", "-t", str(seconds), out_pattern],
         timeout=120)
     if code != 0:

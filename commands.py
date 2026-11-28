@@ -47,6 +47,33 @@ STOP_REQUESTED = False
 # فمفيش أي تغيير في السلوك العادي. jarvis_voice بيظبطها ويرجعها.
 ANNOUNCE = None
 
+# وضع الصوت (V2-H1): في وضع الصوت الموافقة على الأوامر الخطيرة لازم عبارة
+# تأكيد أطول ("نعم، متأكد" / "yes, sure") مش "نعم" بس — عشان "نعم" ممكن
+# تتقال في التلفزيون أو تتفهم غلط من الـ STT فتعدّي موافقة.
+# voice/jarvis_voice.py بيشغّل الوضع ده في بداية الجلسة ويرجّعه في close().
+# ملحوظة أمان باقية: مفيش تمييز للمتكلم — أي صوت قرب المايك (تلفزيون،
+# شخص تاني) ممكن يقول العبارة ويعدّي؛ للأوامر الخطيرة يُفضَّل الوضع النصي.
+VOICE_MODE = False
+
+# عبارات القبول في وضع الصوت — لازم العبارة الكاملة، مش "نعم" لوحدها.
+VOICE_APPROVAL_ANSWERS = (
+    "نعم، متأكد", "نعم, متأكد", "نعم،متأكد", "نعم,متأكد", "نعم متأكد",
+    "yes, sure", "yes sure", "yes,sure",
+)
+
+
+def set_voice_mode(on=True):
+    """شغّل/اطفي وضع الصوت (بيرجّع الحالة الجديدة)."""
+    global VOICE_MODE
+    VOICE_MODE = bool(on)
+    return VOICE_MODE
+
+
+def _normalize_approval_answer(answer):
+    """طبّع إجابة الموافقة: حروف صغيرة ومسافات واحدة — عشان
+    "نعم،  متأكد" تتقبل زي "نعم، متأكد"."""
+    return " ".join((answer or "").strip().lower().split())
+
 
 def say(*parts):
     """يطبع رسالة 'جارفيس: ...'، ولو وضع الصوت شغال بينطقها كمان."""
@@ -76,6 +103,31 @@ def _record_outcome(intent, success):
     LAST_OUTCOME["success"] = bool(success)
 
 
+# V2-C2: كمّل PROTECTED تلقائيًا من شجرة المشروع نفسها وقت الاستيراد —
+# أي ملف .py/.json/.md/.csv/.txt/.html/.npz موجود في المشروع يبقى محمي
+# باسمه، فملف جديد (زي memory.py أو coder/generate.py أو test_voice.py)
+# ميتسابش برّه القايمة اليدوية. بنستثني logs/ و__pycache__/ وscreenshots/.
+# ملحوظة: الملفات اللي بتتخلق بعد الاستيراد (زي test-delete-me.txt في
+# الاختبار) مش في القايمة — والمسح مسموح ليها عادي لو مش محمية باسمها.
+_PROTECTED_EXTS = (".py", ".json", ".md", ".csv", ".txt", ".html", ".npz")
+_PROTECTED_SKIP_DIRS = {"logs", "__pycache__", "screenshots"}
+
+
+def _build_protected_from_tree():
+    """يمشي شجرة المشروع ويرجّع أسماء (basenames) كل الملفات المحمية."""
+    found = set()
+    for root, dirs, files in os.walk(BASE_DIR):
+        dirs[:] = [d for d in dirs
+                   if d not in _PROTECTED_SKIP_DIRS and not d.startswith(".")]
+        for name in files:
+            if name.lower().endswith(_PROTECTED_EXTS):
+                found.add(_normalize_name(name))
+    return found
+
+
+PROTECTED |= _build_protected_from_tree()
+
+
 def _open_url(url, label_ar, label_en, lang):
     """يفتح رابط في المتصفح. مش بينجح دايمًا من غير واجهة، فبنبلّغ وبنكمل."""
     try:
@@ -86,13 +138,21 @@ def _open_url(url, label_ar, label_en, lang):
 
 
 def _ask_approval(lang, what_ar, what_en, input_func):
-    """يسأل عن الموافقة قبل أي أمر خطير، ويرجّع True بس لو قال نعم/yes."""
+    """يسأل عن الموافقة قبل أي أمر خطير، ويرجّع True بس لو قال نعم/yes.
+    في وضع الصوت (VOICE_MODE) لازم العبارة الكاملة "نعم، متأكد" / "yes, sure" —
+    "نعم" لوحدها بتترفض (V2-H1)."""
     global STOP_REQUESTED
     say("جارفيس: ⚠️ " + (f"أمر خطير: {what_ar}" if lang == "ar" else f"Dangerous command: {what_en}"))
     if lang == "ar":
-        say("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. اكتب (نعم) عشان أوافق، أو (لا) عشان ألغي.")
+        if VOICE_MODE:
+            say("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. في وضع الصوت لازم تقول (نعم، متأكد) عشان أوافق، أو (لا) عشان ألغي.")
+        else:
+            say("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. اكتب (نعم) عشان أوافق، أو (لا) عشان ألغي.")
     else:
-        say("جارفيس: This can change or delete something on your PC. Type (yes) to approve, or (no) to cancel.")
+        if VOICE_MODE:
+            say("جارفيس: This can change or delete something on your PC. In voice mode say (yes, sure) to approve, or (no) to cancel.")
+        else:
+            say("جارفيس: This can change or delete something on your PC. Type (yes) to approve, or (no) to cancel.")
     answer = None
     try:
         answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
@@ -105,7 +165,12 @@ def _ask_approval(lang, what_ar, what_en, input_func):
         say("جارفيس:", "وقفت. أنا نايم تاني — اكتب جارفيس عشان تصحيني." if lang == "ar"
               else "Stopped. Sleeping again — type jarvis to wake me.")
         return False
-    if answer in ("نعم", "yes", "y"):
+    if VOICE_MODE:
+        # وضع الصوت: "نعم" لوحدها مرفوضة — لازم العبارة الكاملة.
+        if _normalize_approval_answer(answer) in {
+                _normalize_approval_answer(a) for a in VOICE_APPROVAL_ANSWERS}:
+            return True
+    elif answer in ("نعم", "yes", "y"):
         return True
     say("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
     return False
@@ -150,14 +215,8 @@ def handle_command(text, lang, input_func):
         _record_outcome("open_blog", True)
         return True
     if "افتح كروم" in text or "open chrome" in low:
-        try:
-            if sys.platform.startswith("win"):
-                subprocess.Popen(["start", "chrome"], shell=True)
-            else:
-                webbrowser.open("https://www.google.com")
-            say("جارفيس:", "فتحت كروم." if lang == "ar" else "Opened Chrome.")
-        except Exception as e:  # noqa: BLE001
-            say("جارفيس:", "مقدرتش أفتح كروم:" if lang == "ar" else "Could not open Chrome:", e)
+        # V2-L1: بلا shell=True — webbrowser.open كفاية على ويندوز وغيره.
+        _open_url("https://www.google.com", "فتحت كروم.", "Opened Chrome.", lang)
         _record_outcome("open_chrome", True)
         return True
     if "افتح جوجل" in text or "open google" in low:
@@ -187,8 +246,10 @@ def handle_command(text, lang, input_func):
     if "سكرين شوت" in text or "screenshot" in low:
         try:
             import pyautogui
-            os.makedirs("screenshots", exist_ok=True)
-            path = os.path.join("screenshots", "shot.png")
+            # V2-L2: المسار جوّه مجلد المشروع (BASE_DIR) مش مجلد التشغيل (cwd).
+            shot_dir = os.path.join(BASE_DIR, "screenshots")
+            os.makedirs(shot_dir, exist_ok=True)
+            path = os.path.join(shot_dir, "shot.png")
             pyautogui.screenshot(path)
             say("جارفيس:", f"خدت سكرين شوت وحفظتها في {path}." if lang == "ar" else f"Screenshot saved to {path}.")
         except ImportError:

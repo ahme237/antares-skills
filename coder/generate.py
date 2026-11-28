@@ -155,8 +155,12 @@ def generate_function(description):
         if any(k in low for k in keywords):
             return name, code, test, True
     # وصف مش معروف: هيكل دالة بالوصف كـ docstring — صريح إنه مش جاهز.
+    # (V2-M6) الوصف بيتهرّب قبل ما يتحط في الـ docstring: """ جوّه الوصف
+    # كانت بتقفل الـ docstring وتحوّل اللي بعدها لكود مستوى-وحدة يتنفذ
+    # عند الاستيراد. التهريب بيبدّلها بـ ''' الآمنة.
+    safe_desc = desc.replace('"""', "'''")
     stub = f'''def my_function():
-    """{desc}
+    """{safe_desc}
 
     (جارفيس مش عارف النمط ده لسه — دي هيكل دالة فاضي، كمّل المنطق بنفسك.)
     """

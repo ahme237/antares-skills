@@ -35,6 +35,9 @@ def _line_explanation(line):
         return None
     if "=" in stripped and not any(op in stripped for op in ("==", "!=", ">=", "<=", "=>")):
         left = stripped.split("=", 1)[0].strip()
+        # التعيين المركب ("total += n") بيسيب العامل بعد الـ split — "total +"؛
+        # نشيله عشان الاسم يطلع "total" مش "total +".
+        left = left.rstrip("+-*/%&|^@").strip()
         if left and not stripped.startswith(("if ", "while ", "for ")):
             return f"بيحفظ قيمة في متغير اسمه «{left}» عشان يستخدمه بعد كده."
     for prefix, text in _LINE_RULES:

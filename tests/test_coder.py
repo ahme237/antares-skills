@@ -245,7 +245,7 @@ def test_jarvis_explain_command(monkeypatch, tmp_path):
 
 def test_jarvis_debug_command_does_not_edit_file(monkeypatch, tmp_path):
     before = DEMO_BROKEN.read_text(encoding="utf-8")
-    out = _run_jarvis_session(["جارفيس", "شغّل demo/broken_example.py وصلّح الخطأ", "اخرج"], monkeypatch, tmp_path)
+    out = _run_jarvis_session(["جارفيس", "شغّل demo/broken_example.py وصلّح الخطأ", "نعم", "اخرج"], monkeypatch, tmp_path)
     assert "ZeroDivisionError" in out
     assert "صفر" in out
     assert DEMO_BROKEN.read_text(encoding="utf-8") == before
