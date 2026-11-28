@@ -60,6 +60,7 @@ HELP_TEXT_AR = (
     "• المواقع — يعرض المواقع اللي اتعملت\n"
     "• اتعلم مهارة <اسم> — يقترح مكتبة ويستنى موافقتك قبل التثبيت\n"
     "• امسح ملف <اسم> / ثبت برنامج / غير اعدادات — أوامر خطيرة، لازم (نعم)\n"
+    "• وضع المحاضر / اشرح — شرح تعليمي خطوة بخطوة عن الأمن السيبراني + اختبار (اكتب: اختبرني)\n"
     "• قف — يوقف أي تنفيذ وينام تاني\n"
     "• اخرج — يقفل جارفيس"
 )
@@ -72,6 +73,7 @@ HELP_TEXT_EN = (
     "• list sites — show the sites you built\n"
     "• learn skill <name> — suggest a library, waits for your approval before installing\n"
     "• delete file <name> / install program / change system settings — dangerous, need (yes)\n"
+    "• lecturer mode / explain — step-by-step cyber-awareness lessons + quiz (type: quiz me)\n"
     "• stop — stop everything and sleep again\n"
     "• exit — close Jarvis"
 )
@@ -159,9 +161,11 @@ def load_knowledge(path="knowledge.txt"):
     """يقرأ ملف المعرفة ويرجّع قائمة (سؤال، جواب).
     لو الملف مش موجود، بيرجّع قايمة فاضية برسالة ودية — مش بيوقّع البرنامج.
     وبيضيف كمان أسئلة حزمة المعرفة السيبرانية من knowledge/cyber/*.md
+    وأسئلة دروس وضع المحاضر من knowledge/lecturer/*.md
     (كل ملف فيه قسم أسئلة بصيغة س:/ج: نفس صيغة knowledge.txt)."""
     pairs = _load_qa_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), path))
     pairs.extend(load_cyber_knowledge())
+    pairs.extend(load_lecturer_knowledge())
     return pairs
 
 
@@ -176,6 +180,136 @@ def load_cyber_knowledge():
         if name.endswith(".md"):
             pairs.extend(_load_qa_file(os.path.join(cyber_dir, name)))
     return pairs
+
+
+# ---------- وضع المحاضر (Lecturer Mode) ----------
+# شرح تعليمي دفاعي بالعربي من knowledge/lecturer/*.md — خطوة بخطوة،
+# ومعاه اختبار سريع. مفيهوش أي كود هجومي ولا تعليمات لصنع برمجيات خبيثة.
+
+LECTURER_LESSONS = [
+    ("برنامج الفدية ببساطة", "01-ransomware-explained.md"),
+    ("أساسيات الهندسة العكسية", "02-reverse-engineering-basics.md"),
+    ("عائلات البرمجيات الخبيثة", "03-malware-families.md"),
+    ("محاضرة توعية كاملة (10 دقايق)", "04-awareness-talk.md"),
+]
+
+LECTURER_TRIGGERS = ("وضع المحاضر", "وضع المعلم", "lecturer mode", "وضع الشرح")
+LECTURER_OFF_PHRASES = ("اقفل وضع المحاضر", "اخرج من وضع المحاضر",
+                        "اطفي وضع المحاضر", "الغي وضع المحاضر",
+                        "turn off lecturer mode", "exit lecturer mode")
+LECTURER_QUIZ_PHRASES = ("اختبرني", "اسألني", "quiz me", "quiz",
+                         "اختبار سريع", "اعمل لي اختبار")
+LECTURER_ANSWERS_PHRASES = ("وريني الإجابات", "وريني اجابات الاختبار",
+                            "إجابات الاختبار", "اجابات الاختبار", "show answers")
+
+# آخر اختبار اتعرض: قايمة (سؤال، جواب) — الإجابات بتظهر بأمر "وريني الإجابات".
+_LAST_QUIZ = []
+
+
+def load_lecturer_knowledge():
+    """أسئلة دروس وضع المحاضر (توعية أمنية تعليمية دفاعية) من
+    knowledge/lecturer/*.md — كل ملف فيه أسئلة تدريب بصيغة س:/ج:."""
+    pairs = []
+    lec_dir = os.path.join(BASE_DIR, "knowledge", "lecturer")
+    if not os.path.isdir(lec_dir):
+        return pairs
+    for name in sorted(os.listdir(lec_dir)):
+        if name.endswith(".md"):
+            pairs.extend(_load_qa_file(os.path.join(lec_dir, name)))
+    return pairs
+
+
+def load_lecturer_lessons():
+    """يرجّع قايمة (عنوان الدرس، أسئلة الدرس) لكل ملف في knowledge/lecturer/."""
+    lessons = []
+    lec_dir = os.path.join(BASE_DIR, "knowledge", "lecturer")
+    if not os.path.isdir(lec_dir):
+        return lessons
+    for title, fname in LECTURER_LESSONS:
+        full = os.path.join(lec_dir, fname)
+        if os.path.isfile(full):
+            lessons.append((title, _load_qa_file(full)))
+    return lessons
+
+
+def is_lecturer_trigger(text):
+    """'وضع المحاضر' / 'lecturer mode' / 'اشرح ...' — بتشغّل وضع المحاضر."""
+    low = (text or "").strip().lower()
+    if any(t in low for t in LECTURER_TRIGGERS):
+        return True
+    return low.startswith("اشرح") or low.startswith("شرح") or low.startswith("explain")
+
+
+def is_lecturer_off(text):
+    low = (text or "").strip().lower()
+    return any(t in low for t in LECTURER_OFF_PHRASES)
+
+
+def is_quiz_request(text):
+    low = (text or "").strip().lower()
+    return any(t in low for t in LECTURER_QUIZ_PHRASES)
+
+
+def is_quiz_answers_request(text):
+    low = (text or "").strip().lower()
+    return any(t in low for t in LECTURER_ANSWERS_PHRASES)
+
+
+def lecturer_intro(lang="ar"):
+    """رسالة دخول وضع المحاضر: الدروس الأربعة وإزاي تستخدمه."""
+    if lang == "en":
+        return ("Lecturer mode ON — I teach step by step, in Arabic, from the "
+                "cyber-awareness lessons:\n"
+                "1. Ransomware explained\n"
+                "2. Reverse engineering basics\n"
+                "3. Malware families\n"
+                "4. Awareness talk (10 minutes)\n"
+                "Ask about any lesson, or type: quiz me — for a quick quiz.\n"
+                "To leave, type: turn off lecturer mode")
+    return ("وضع المحاضر شغال — هشرح خطوة بخطوة بالعربي من دروس التوعية:\n"
+            "1. برنامج الفدية ببساطة\n"
+            "2. أساسيات الهندسة العكسية\n"
+            "3. عائلات البرمجيات الخبيثة\n"
+            "4. محاضرة توعية كاملة (10 دقايق)\n"
+            "اسأل عن أي درس، أو اكتب: اختبرني — عشان اختبار سريع.\n"
+            "للخروج من الوضع اكتب: اقفل وضع المحاضر")
+
+
+def lecturer_format_answer(answer, lang="ar"):
+    """تغليف إجابة المحاضر بأسلوب تعليمي: خطوة بخطوة + دعوة للاختبار."""
+    if lang == "en":
+        return (f"Let's take it step by step:\n{answer}\n"
+                "Want another point, or a quick quiz? Type: quiz me")
+    return (f"خلينا ناخدها خطوة بخطوة:\n{answer}\n"
+            "عايز نقطة تانية ولا أختبرك؟ اكتب: اختبرني")
+
+
+def lecturer_quiz_text():
+    """اختبار سريع: سؤال واحد من كل درس (من غير الإجابات).
+    الإجابات بتتخزن في _LAST_QUIZ وبتظهر بأمر 'وريني الإجابات'."""
+    global _LAST_QUIZ
+    _LAST_QUIZ = []
+    lines = ["اختبار سريع — سؤال من كل درس، جاوب من اللي اتعلمته:"]
+    n = 0
+    for title, pairs in load_lecturer_lessons():
+        if not pairs:
+            continue
+        q, a = pairs[0]
+        _LAST_QUIZ.append((q, a))
+        n += 1
+        lines.append(f"{n}. ({title}) {q}")
+    lines.append("لما تخلص، اكتب: وريني الإجابات")
+    return "\n".join(lines)
+
+
+def lecturer_quiz_answers_text():
+    """إجابات آخر اختبار اتعرض — لو مفيش اختبار شغال، بيقول كده."""
+    if not _LAST_QUIZ:
+        return "لسه مفيش اختبار شغال — اكتب: اختبرني الأول."
+    lines = ["إجابات الاختبار:"]
+    for i, (q, a) in enumerate(_LAST_QUIZ, 1):
+        lines.append(f"{i}. {q}\n   الإجابة: {a}")
+    return "\n".join(lines)
 
 
 def _load_qa_file(full):
@@ -338,7 +472,9 @@ def main(input_func=input, print_func=print, show_hud=False):
             pass
     print_boot_sequence(print_func)
     pairs = load_knowledge()
+    lecturer_pairs = load_lecturer_knowledge()
     awake = False
+    lecturer_mode = False
     print_func("جارفيس نايم... اكتب (جارفيس) أو (jarvis) عشان تصحّيه.")
     print_func(f"Jarvis is sleeping... type (jarvis) to wake him. | أنا عارف {len(pairs)} سؤال وجواب من knowledge.txt.")
     print_func("ملحوظة: النسخة دي بالكتابة. الصوت والتسقيف محتاجين المايك على جهازك — شوف README.md.")
@@ -385,6 +521,31 @@ def main(input_func=input, print_func=print, show_hud=False):
         if low in ("مساعدة", "help", "المساعدة", "الأوامر"):
             print_func("جارفيس:", HELP_TEXT_AR if lang == "ar" else HELP_TEXT_EN)
             continue
+        # وضع المحاضر — تشغيل / إيقاف / اختبار سريع / إجابات الاختبار
+        if is_lecturer_off(user_text):
+            lecturer_mode = False
+            print_func("جارفيس:", "قفلت وضع المحاضر — رجعت للوضع العادي." if lang == "ar"
+                       else "Lecturer mode off — back to normal.")
+            continue
+        if is_lecturer_trigger(user_text):
+            lecturer_mode = True
+            log_event(user_text, "lecturer_mode", True)
+            intro = lecturer_intro(lang)
+            # لو الأمر نفسه فيه سؤال ("اشرح لي برنامج الفدية")،
+            # نجاوبه مع المقدمة على طول بدل ما نستنى سؤال تاني.
+            topic_answer = find_answer(lecturer_pairs, user_text)
+            extra = f"\n\n{lecturer_format_answer(topic_answer, lang)}" if topic_answer else ""
+            print_func("جارفيس:", intro + extra)
+            continue
+        if is_quiz_request(user_text):
+            lecturer_mode = True
+            log_event(user_text, "lecturer_quiz", True)
+            print_func("جارفيس:", lecturer_quiz_text())
+            continue
+        if is_quiz_answers_request(user_text):
+            log_event(user_text, "lecturer_quiz_answers", True)
+            print_func("جارفيس:", lecturer_quiz_answers_text())
+            continue
         # تعلّم مهارة جديدة — بموافقة الأول (شوف skills/learn_skill.py)
         if ("اتعلم مهارة" in user_text or "learn skill" in low or "learn a skill" in low) and handle_learn_request:
             if handle_learn_request(user_text, lang, input_func):
@@ -418,7 +579,16 @@ def main(input_func=input, print_func=print, show_hud=False):
         answer = find_answer(pairs, user_text)
         if answer:
             log_event(user_text, "answer_question", True)
-            print_func("جارفيس:", answer)
+            if lecturer_mode:
+                # في وضع المحاضر: إجابة المحاضر بتتغلّف بأسلوب تعليمي
+                # (خطوة بخطوة + دعوة للاختبار)؛ وغيرها بتترد زي ما هي.
+                lec_answer = find_answer(lecturer_pairs, user_text)
+                if lec_answer:
+                    print_func("جارفيس:", lecturer_format_answer(lec_answer, lang))
+                else:
+                    print_func("جارفيس:", answer)
+            else:
+                print_func("جارفيس:", answer)
         else:
             log_event(user_text, "unknown", False)
             print_func("جارفيس:", "مش عارف الإجابة دي لسه — ضيفها في ملف knowledge.txt" if lang == "ar"
