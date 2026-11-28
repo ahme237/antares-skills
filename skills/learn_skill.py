@@ -38,7 +38,9 @@ def load_registry():
 
 
 def _load_learned_skill_files():
-    """المهارات المتعلمة المحفوظة كملفات skills/<package>.json."""
+    """المهارات المتعلمة المحفوظة كملفات skills/<package>.json،
+    وحزمة المعرفة السيبرانية skills/cyber.json (قايمة مهارات دفاعية).
+    ملف بايظ مش لازم يوقّع البحث."""
     found = []
     try:
         names = os.listdir(HERE)
@@ -49,21 +51,37 @@ def _load_learned_skill_files():
             try:
                 with open(os.path.join(HERE, name), encoding="utf-8") as f:
                     data = json.load(f)
-                found.append({"name": data.get("name", name[:-5]),
-                              "ar": data.get("name", ""),
-                              "en": data.get("library", ""),
-                              "kind": "safe",
-                              "module": f"skills/{name}",
-                              "library": data.get("library", "")})
-            except Exception:  # noqa: BLE001 - ملف مهارة بايظ مش لازم يوقّع البحث
+            except Exception:  # noqa: BLE001
                 continue
+            # cyber.json بصيغة {"skills": [...]} — كل مهارة فيها مدخل مستقل.
+            items = data.get("skills") if isinstance(data, dict) else data
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and item.get("name"):
+                        found.append(_skill_entry(item, f"skills/{name}"))
+                continue
+            if isinstance(data, dict):
+                found.append(_skill_entry(data, f"skills/{name}"))
     return found
+
+
+def _skill_entry(data, module):
+    """مدخل مهارة موحّد من أي صيغة ملف (متعلمة أو سيبرانية)."""
+    return {"name": data.get("name", ""),
+            "ar": data.get("ar", data.get("name", "")),
+            "en": data.get("en", data.get("library", "")),
+            "kind": data.get("kind", "safe"),
+            "module": module,
+            "library": data.get("library", ""),
+            "keywords": data.get("keywords", [])}
 
 
 def find_in_registry(text):
     low = text.lower()
     for tool in load_registry() + _load_learned_skill_files():
         if tool["name"] in low or tool.get("ar", "") in text:
+            return tool
+        if any(kw and kw.lower() in low for kw in tool.get("keywords", [])):
             return tool
     return None
 
@@ -118,7 +136,12 @@ def handle_learn_request(text, lang, input_func):
     print("جارفيس:", f"المهارة '{wanted}' مش موجودة. أقترح مكتبة {package} ({what})." if lang == "ar"
           else f"Skill '{wanted}' is missing. I suggest library {package} ({what}).")
     print("جارفيس:", f"أمر التثبيت هو: {cmd}" if lang == "ar" else f"The install command is: {cmd}")
-    answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
+    try:
+        answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
+    except (EOFError, StopIteration):
+        # مفيش إجابة (جلسة مكتوبة خلصت) — يتلغي من غير ما يوقّع البرنامج.
+        print("جارفيس:", "تمام، ملغية. مفيش أي حاجة اتثبّتت." if lang == "ar" else "OK, cancelled. Nothing was installed.")
+        return True
     if answer not in ("نعم", "yes", "y"):
         print("جارفيس:", "تمام، ملغية. مفيش أي حاجة اتثبّتت." if lang == "ar" else "OK, cancelled. Nothing was installed.")
         return True

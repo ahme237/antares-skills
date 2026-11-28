@@ -31,15 +31,57 @@ MODEL_PATH = os.path.join(HERE, "model.npz")
 # كانت بتتولد من تسجيل jarvis.py الغلط — مش نية حقيقية أبدًا.
 BLOCKED_LOG_INTENTS = {"unknown", "command"}
 
+# حدود موازنة السجل (F-NEW-4): سجل منحاز/مكرر كان بيجرّ إعادة التدريب
+# لتحت وبيخلّي الحارس يرفضها فتتعطل حلقة التعلم. كل نية ليها 10 أمثلة
+# كحد أقصى من السجل، والإجمالي 50 — والباقي بيتجاهل (الأمثلة الأصلية هي الأساس).
+_PER_INTENT_CAP = 10
+_TOTAL_LOG_CAP = 50
+
+
+def _allowed_intents():
+    """النوايا المسموح بيها في التدريب: نوايا الأمثلة الأصلية + answer_question.
+    أي اسم تاني (command / unknown / اسم وهمي) مرفوض — حتى لو جه في خانة
+    التصحيح (F-NEW-2: التصحيح كان بيتجاوز كل الفلاتر)."""
+    try:
+        _, base_intents = load_examples()
+        return set(base_intents) | {"answer_question"}
+    except Exception:  # noqa: BLE001
+        return {"answer_question"}
+
+
+def _dedup_balance(texts, intents, per_intent_cap=_PER_INTENT_CAP,
+                   total_cap=_TOTAL_LOG_CAP):
+    """يشيل التكرار (نفس النص + نفس النية) ويوازن النوايا: كل نية 10 كحد
+    أقصى، والإجمالي 50. بيرجّع (texts, intents) نضاف ومتوازنين."""
+    seen = set()
+    counts = {}
+    out_texts, out_intents = [], []
+    for text, intent in zip(texts, intents):
+        key = (text.strip().lower(), intent)
+        if key in seen:
+            continue
+        if counts.get(intent, 0) >= per_intent_cap:
+            continue
+        if len(out_texts) >= total_cap:
+            break
+        seen.add(key)
+        counts[intent] = counts.get(intent, 0) + 1
+        out_texts.append(text)
+        out_intents.append(intent)
+    return out_texts, out_intents
+
 
 def load_log_examples(log_path=None):
     """يقرأ السجل ويرجّع أمثلة (text, intent):
-    لو فيه تصحيح (corrected_intent) بناخده، غير كده بناخد النية الأصلية
-    بس لو النجاح كان yes. الصفوف الفاشلة من غير تصحيح بنتجاهلها."""
+    لو فيه تصحيح (corrected_intent) بناخده — بس لو كان نية مسموحة،
+    غير كده الصف كله بيتجاهل (التصحيح المسموم مش بيدخل التدريب).
+    غير كده بناخد النية الأصلية بس لو النجاح كان yes وكانت نية مسموحة.
+    الصفوف الفاشلة من غير تصحيح بنتجاهلها. وفي الآخر: إزالة تكرار وموازنة."""
     path = log_path or LOG_PATH
     texts, intents = [], []
     if not os.path.exists(path):
         return texts, intents
+    allowed = _allowed_intents()
     with open(path, encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
             text = (row.get("text") or "").strip()
@@ -49,12 +91,16 @@ def load_log_examples(log_path=None):
             if not text:
                 continue
             if corrected:
-                texts.append(text)
-                intents.append(corrected)
-            elif success in ("yes", "نعم") and intent and intent not in BLOCKED_LOG_INTENTS:
+                # F-NEW-2: التصحيح لازم يكون نية مسموحة — مش أي اسم.
+                if corrected in allowed and corrected not in BLOCKED_LOG_INTENTS:
+                    texts.append(text)
+                    intents.append(corrected)
+                continue
+            if success in ("yes", "نعم") and intent in allowed \
+                    and intent not in BLOCKED_LOG_INTENTS:
                 texts.append(text)
                 intents.append(intent)
-    return texts, intents
+    return _dedup_balance(texts, intents)
 
 
 def accuracy_on(model_path, texts, intents):

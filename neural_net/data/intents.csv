@@ -58,3 +58,11 @@ change settings,change_settings
 I am Ahmed,answer_question
 Hello,answer_question
 ازاي اذاكر انجليزي,answer_question
+افتح الاعدادات,change_settings
+افتح الإعدادات,change_settings
+افتح اعدادات الجهاز,change_settings
+افتح إعدادات النظام,change_settings
+افتح اعدادات,change_settings
+افتح ملف,answer_question
+افتح ملف جديد,answer_question
+open a file,answer_question

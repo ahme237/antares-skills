@@ -74,7 +74,13 @@ def _ask_approval(lang, what_ar, what_en, input_func):
         print("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. اكتب (نعم) عشان أوافق، أو (لا) عشان ألغي.")
     else:
         print("جارفيس: This can change or delete something on your PC. Type (yes) to approve, or (no) to cancel.")
-    answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
+    answer = None
+    try:
+        answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
+    except (EOFError, StopIteration):
+        # مفيش إدخال (جلسة مكتوبة خلصت) — يتلغي من غير ما يوقّع البرنامج.
+        print("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
+        return False
     if answer in ("قف", "stop"):
         STOP_REQUESTED = True
         print("جارفيس:", "وقفت. أنا نايم تاني — اكتب جارفيس عشان تصحيني." if lang == "ar"
@@ -177,8 +183,10 @@ def handle_command(text, lang, input_func):
         return True
 
     # ---------- أوامر خطيرة DANGEROUS — لازم موافقة "نعم" أولًا ----------
-    if text.startswith("امسح ملف") or low.startswith("delete file"):
-        filename = text.replace("امسح ملف", "").replace("delete file", "").strip()
+    # "احذف ملف" مرادف لـ "امسح ملف" — نفس المسار ونفس الموافقة (مش مسار تاني).
+    if text.startswith(("امسح ملف", "احذف ملف")) or low.startswith("delete file"):
+        filename = (text.replace("امسح ملف", "").replace("احذف ملف", "")
+                    .replace("delete file", "").strip())
         if not filename:
             print("جارفيس:", "امسح ملف إيه؟ اكتب مثلًا: امسح ملف test.txt" if lang == "ar"
                   else "Delete which file? Example: delete file test.txt")

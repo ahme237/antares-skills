@@ -30,8 +30,14 @@ def create_site(name, title=None, confirm_func=None):
     if os.path.isfile(existing):
         overwrite = False
         if confirm_func is not None:
-            answer = confirm_func(
-                "جارفيس: الموقع ده موجود أصلًا — أكتب فوقه؟ (نعم/لا): ").strip().lower()
+            try:
+                answer = confirm_func(
+                    "جارفيس: الموقع ده موجود أصلًا — أكتب فوقه؟ (نعم/لا): ").strip().lower()
+            except (EOFError, StopIteration):
+                # F-NEW-3: مفيش إجابة تأكيد (جلسة مكتوبة خلصت) — نرفض
+                # الكتابة فوق الموقع بهدوء، من غير ما نوقّع البرنامج.
+                print(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")
+                return folder
             overwrite = answer in ("نعم", "yes", "y")
         if not overwrite:
             print(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")

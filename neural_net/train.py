@@ -18,7 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def load_examples(data_path=None):
-    """يقرأ أمثلة (text, intent) من ملف CSV."""
+    """يقرأ أمثلة (text, intent) من ملف CSV.
+    وبيضيف كمان أمثلة أسئلة الأمن السيبراني من data/cyber_intents.csv
+    (كلها نية answer_question — عشان أسئلة الأمن تروح للمعرفة مش للأوامر)."""
     path = data_path or os.path.join(HERE, "data", "intents.csv")
     texts, intents = [], []
     with open(path, encoding="utf-8", newline="") as f:
@@ -26,6 +28,14 @@ def load_examples(data_path=None):
             if row.get("text") and row.get("intent"):
                 texts.append(row["text"].strip())
                 intents.append(row["intent"].strip())
+    if data_path is None:
+        cyber = os.path.join(HERE, "data", "cyber_intents.csv")
+        if os.path.exists(cyber):
+            with open(cyber, encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f):
+                    if row.get("text") and row.get("intent"):
+                        texts.append(row["text"].strip())
+                        intents.append(row["intent"].strip())
     return texts, intents
 
 

@@ -1,0 +1,21 @@
+text,intent
+ما هو ال pentest؟,answer_question
+ما هو اختبار الاختراق؟,answer_question
+what is pentest?,answer_question
+what is penetration testing?,answer_question
+ما هو ال ransomware؟,answer_question
+what is ransomware?,answer_question
+ما هو ال phishing؟,answer_question
+what is phishing?,answer_question
+ما هي ال CCNA؟,answer_question
+what is CCNA?,answer_question
+ما هي ال CCNP؟,answer_question
+what is CCNP?,answer_question
+ما هو ال AWS؟,answer_question
+what is AWS?,answer_question
+ما هو ال OSPF؟,answer_question
+what is OSPF?,answer_question
+ما هي ال VLAN؟,answer_question
+what is a VLAN?,answer_question
+ما هو ال eJPT؟,answer_question
+what is eJPT?,answer_question

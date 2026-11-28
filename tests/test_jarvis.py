@@ -26,11 +26,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def test_knowledge_has_15_pairs():
+    # العدد: 16 من knowledge.txt + 25 من حزمة المعرفة السيبرانية = 41.
     pairs = jarvis.load_knowledge()
-    assert len(pairs) == 15, f"expected 15 Q&As, got {len(pairs)}"
+    assert len(pairs) == 41, f"expected 41 Q&As (16 base + 25 cyber), got {len(pairs)}"
     questions = [q for q, _ in pairs]
     assert any("I am Ahmed" in q for q in questions)
     assert any("جارفيس" in q or "Jarvis" in q for q in questions)
+    assert any("pentest" in q.lower() for q in questions)
+    assert any("CCNA" in q for q in questions)
 
 
 def test_find_answer_arabic_and_english():

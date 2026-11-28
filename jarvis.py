@@ -110,7 +110,7 @@ def try_neural_intent(text, lang, input_func, print_func):
         intent, conf = predict_intent(text)
     except Exception:  # noqa: BLE001
         return False
-    if intent is None or conf < 0.5:
+    if intent is None or conf < 0.6:
         return False
     if intent in DANGEROUS_INTENTS:
         # الشبكة فهمت إنها نية خطيرة — بس مش هننفذها من تخمين. لازم الأمر الكامل + موافقة.
@@ -157,14 +157,37 @@ def is_wake(text):
 
 def load_knowledge(path="knowledge.txt"):
     """يقرأ ملف المعرفة ويرجّع قائمة (سؤال، جواب).
-    لو الملف مش موجود، بيرجّع قايمة فاضية برسالة ودية — مش بيوقّع البرنامج."""
+    لو الملف مش موجود، بيرجّع قايمة فاضية برسالة ودية — مش بيوقّع البرنامج.
+    وبيضيف كمان أسئلة حزمة المعرفة السيبرانية من knowledge/cyber/*.md
+    (كل ملف فيه قسم أسئلة بصيغة س:/ج: نفس صيغة knowledge.txt)."""
+    pairs = _load_qa_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), path))
+    pairs.extend(load_cyber_knowledge())
+    return pairs
+
+
+def load_cyber_knowledge():
+    """أسئلة حزمة المعرفة السيبرانية (أمن دفاعي + شبكات + سحابة) من
+    knowledge/cyber/*.md — كل ملف فيه أسئلة تدريب بصيغة س:/ج:."""
+    pairs = []
+    cyber_dir = os.path.join(BASE_DIR, "knowledge", "cyber")
+    if not os.path.isdir(cyber_dir):
+        return pairs
+    for name in sorted(os.listdir(cyber_dir)):
+        if name.endswith(".md"):
+            pairs.extend(_load_qa_file(os.path.join(cyber_dir, name)))
+    return pairs
+
+
+def _load_qa_file(full):
+    """يقرأ ملف أسئلة بصيغة س:/ج: ويرجّع قائمة (سؤال، جواب).
+    ملف مش موجود = قايمة فاضية، من غير ما يوقّع البرنامج."""
     pairs = []
     question = None
-    full = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
     try:
         f = open(full, encoding="utf-8")
     except FileNotFoundError:
-        print("جارفيس: ملف knowledge.txt مش موجود — هكمّل من غير أسئلة جاهزة. رجّع الملف لمكانه.")
+        if os.path.basename(full) == "knowledge.txt":
+            print("جارفيس: ملف knowledge.txt مش موجود — هكمّل من غير أسئلة جاهزة. رجّع الملف لمكانه.")
         return []
     with f:
         for line in f:
@@ -227,9 +250,19 @@ def find_answer(pairs, user_text):
         q = question.strip().lower()
         if user == q:
             return answer
-        shared = len(user_words & _content_words(q))
+        q_words = _content_words(q)
+        shared = len(user_words & q_words)
         ratio = difflib.SequenceMatcher(None, user, q).ratio()
-        if shared >= 2 or ratio >= 0.8:
+        # F-NEW-1: سؤال بكلمة محتوى واحدة ("ما هو جارفيس؟" — كلمة المحتوى
+        # الوحيدة "جارفيس") لازم يطابق سؤال بنفس الكلمة ("مين جارفيس؟").
+        # القاعدة: لو أصغر مجموعة كلمات محتوى مغطاة بالكامل بالمشتركة،
+        # دي إجابة — مش تخمين. "I am" لوحدها مفيهاش كلمات محتوى أصلًا،
+        # فمبترجعش حاجة؛ و"ازاي افتح يوتيوب؟" مشتركتها صفر مع أسئلة المذاكرة.
+        subset_covered = (
+            shared >= 1 and q_words and user_words
+            and shared == min(len(user_words), len(q_words))
+        )
+        if shared >= 2 or ratio >= 0.8 or subset_covered:
             score = (shared, ratio)
             if score > best_score:
                 best, best_score = answer, score
@@ -254,9 +287,12 @@ _STOPWORDS = {
 
 
 def _content_words(text):
-    """كلمات المحتوى في النص: حروف/أرقام، من غير كلمات وظيفية وحروف مفردة."""
+    """كلمات المحتوى في النص: حروف/أرقام، من غير كلمات وظيفية وحروف مفردة.
+    علامات الترقيم (؟ ? ! . ،) بتتشال من آخر الكلمة — عشان "اسمك؟"
+    و"اسمك" يبقوا نفس الكلمة (الـ ؟ العربية كانت بتلزق في الكلمة)."""
     words = re.findall(r"[\w\u0600-\u06ff]+", text.lower())
-    return {w for w in words if w not in _STOPWORDS and len(w) > 1}
+    return {w.strip("؟?!.،؛:") for w in words
+            if w.strip("؟?!.،؛:") not in _STOPWORDS and len(w.strip("؟?!.،؛:")) > 1}
 
 
 # بادئات أوامر بناء المواقع — الأطول الأول (عشان "create a site" قبل "create site").
@@ -310,7 +346,9 @@ def main(input_func=input, print_func=print, show_hud=False):
     while True:
         try:
             user_text = input_func("أنت: ").strip()
-        except EOFError:
+        except (EOFError, StopIteration):
+            # F-NEW-3: جلسة مكتوبة خلصت من غير إجابة تأكيد — نقفل بهدوء
+            # بدل ما StopIteration توقّع الجلسة كلها.
             break
         if not user_text:
             continue

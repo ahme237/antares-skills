@@ -65,12 +65,14 @@ def test_main_prints_boot_sequence(capsys):
 
 def test_load_knowledge_missing_file_returns_empty(tmp_path, monkeypatch):
     # Critical C2: غياب knowledge.txt مش لازم يوقّع البرنامج.
+    # من الجولة 2: ملف الأساس لو مش موجود، أسئلة حزمة الأمن السيبراني
+    # لسه موجودة — المهم مفيش استثناء، وأسئلة الأساس مش موجودة.
     monkeypatch.chdir(tmp_path)
-    # load_knowledge بيقرأ من مجلد المشروع مش من cwd، فبنختبر بنسخة
-    # من الدالة على مسار مش موجود عبر monkeypatch للـ BASE_DIR؟ —
-    # أبسط اختبار حقيقي: استدعاء بمسار مش موجود لازم يرجّع [] مش استثناء.
-    pairs = jarvis.load_knowledge(path="no-such-file.txt")
-    assert pairs == []
+    pairs = jarvis.load_knowledge(path="no-such-file.txt")  # must not raise
+    questions = [q for q, _ in pairs]
+    assert not any("I am Ahmed" in q for q in questions), "base file is missing — its Q&As must be gone"
+    assert any("pentest" in q.lower() for q in questions), "cyber pack must still load"
+    assert jarvis.find_answer(pairs, "ما هو ال pentest؟") is not None
 
 
 def test_install_startup_creates_bat_in_temp_folder(tmp_path):
