@@ -1,12 +1,35 @@
 # marketing/budget.py — مخطط الميزانية التسويقية: ابدأ صغير،
 # وقيس، وكبّر اللي شغال — وأعد استثمار الأرباح.
-# القاعدة: الميزانية بتبدأ منخفضة (500 جنيه افتراضيًا)، والكلمات
+# القاعدة: الميزانية بتبدأ منخفضة (500 افتراضيًا)، والكلمات
 # اللي منافستها قليلة بتاخد نصيب أكبر، والأرباح بترجع للميزانية
 # بنسبة إعادة استثمار (لحد 100%) لحد ما الهدف يتحقق.
+# العملة بتتحدد من نص المهمة: الإمارات/أبوظبي/دبي -> درهم (AED)،
+# مصر -> جنيه، غير كده الافتراضي جنيه — ومفيش جنيه أبدًا لمهمة إماراتية.
 # دي خطة على الورق — مفيش أي إنفاق أو تحويل فلوس بيحصل هنا.
 
-STARTING_BUDGET_EGP = 500
+STARTING_BUDGET = 500
+STARTING_BUDGET_EGP = STARTING_BUDGET  # اسم قديم — للتوافق.
 MAX_MONTHS = 12
+
+_CURRENCIES = [
+    (("أبوظبي", "أبو ظبي", "دبي", "الإمارات", "الامارات", "الشارقة",
+      "عجمان", "درهم", "aed", "abu dhabi", "dubai", "uae"),
+     "AED", "درهم"),
+    (("السعودية", "الرياض", "جدة", "ريال", "sar", "saudi"),
+     "SAR", "ريال"),
+    (("دولار", "usd", "dollar"), "USD", "دولار"),
+    (("مصر", "القاهرة", "جنيه", "egp", "egypt"), "EGP", "جنيه"),
+]
+
+
+def detect_currency(text):
+    """(كود العملة، اسمها بالعربي) من نص المهمة.
+    أبوظبي/الإمارات -> درهم. غير مذكور -> جنيه (الافتراضي)."""
+    low = (text or "").lower()
+    for keywords, code, label in _CURRENCIES:
+        if any(k in low for k in keywords):
+            return code, label
+    return "EGP", "جنيه"
 
 # كلمات منافستها عالية عادةً (قصيرة وعامة) — درجة المنافسة 1-10.
 _HIGH_COMPETITION = {"مطعم", "ملابس", "موبايل", "عقارات", "سيارات",
@@ -29,9 +52,11 @@ def competition_score(keyword):
 
 def plan_budget(product, keywords=None, starting_budget=None,
                 monthly_profit=0, reinvest_pct=100, target_budget=None,
-                lang="ar"):
+                currency=None, lang="ar"):
     """يرجّع خطة ميزانية كاملة:
-    - starting_budget: لو مش متحدد، 500 جنيه (ابدأ صغير).
+    - starting_budget: لو مش متحدد، 500 (ابدأ صغير).
+    - currency: كود العملة ("AED"/"EGP"...) — لو مش متحدد،
+      بتتكشف من نص المنتج (أبوظبي -> درهم).
     - keywords: كلمات للمنافسة عليها (من تحليل المنافسين + SEO) —
       بتتوزع عليها الميزانية عكسيًا مع درجة المنافسة.
     - reinvest_pct: نسبة الأرباح اللي بترجع للميزانية (لحد 100%).
@@ -39,7 +64,13 @@ def plan_budget(product, keywords=None, starting_budget=None,
     product = (product or "").strip()
     if not product:
         return None
-    starting = starting_budget if starting_budget else STARTING_BUDGET_EGP
+    starting = starting_budget if starting_budget else STARTING_BUDGET
+    code, label = (currency, None) if currency else (None, None)
+    if currency:
+        code, label = currency, {"AED": "درهم", "EGP": "جنيه",
+                                 "SAR": "ريال", "USD": "دولار"}.get(currency, currency)
+    else:
+        code, label = detect_currency(product)
     keywords = list(keywords or [])
     scored = [{"keyword": k, "competition": competition_score(k)}
               for k in keywords]
@@ -70,6 +101,8 @@ def plan_budget(product, keywords=None, starting_budget=None,
     return {
         "product": product,
         "starting_budget": starting,
+        "currency": code,
+        "currency_label": label,
         "keywords": scored,
         "allocation": allocation,
         "reinvest_pct": reinvest_pct,
@@ -84,23 +117,24 @@ def format_budget(plan, lang="ar"):
     """ينسّق خطة الميزانية كنص عربي جاهز."""
     if not plan:
         return "مفيش خطة ميزانية — اكتب مثلًا: خطط منافسة لـ موقع مول"
+    cur = plan.get("currency_label", "جنيه")
     lines = [f"خطة ميزانية: {plan['product']}",
-             f"البداية منخفضة: {plan['starting_budget']} جنيه (ابدأ صغير، وقيس، وكبّر اللي شغال)."]
+             f"البداية منخفضة: {plan['starting_budget']} {cur} (ابدأ صغير، وقيس، وكبّر اللي شغال)."]
     if plan["allocation"]:
         lines.append("توزيع الميزانية على الكلمات (المنافسة القليلة بتاخد أكتر):")
         for a in plan["allocation"]:
             lines.append(f"  • {a['keyword']}: منافسة {a['competition']}/10 — "
-                         f"{a['percent']}% ({a['amount']} جنيه)")
+                         f"{a['percent']}% ({a['amount']} {cur})")
     else:
         lines.append("مفيش كلمات محددة — حدد الكلمات من تحليل المنافسين + SEO الأول.")
     lines.append(f"إعادة الاستثمار: {plan['reinvest_pct']}% من الأرباح بترجع للميزانية كل شهر.")
     if plan["months"]:
         lines.append("الخطة الشهرية:")
         for m in plan["months"]:
-            lines.append(f"  • الشهر {m['month']}: الميزانية {m['budget']} جنيه "
+            lines.append(f"  • الشهر {m['month']}: الميزانية {m['budget']} {cur} "
                          f"(أُضيف {m['reinvested']} من الأرباح)")
         if plan["reached_target"]:
-            lines.append(f"الهدف اتحقق: الميزانية وصلت {plan['target_budget']} جنيه.")
+            lines.append(f"الهدف اتحقق: الميزانية وصلت {plan['target_budget']} {cur}.")
         elif plan["monthly_profit"] <= 0:
             lines.append("مفيش أرباح شهرية محددة — حدد الربح الشهري عشان خطة إعادة الاستثمار تشتغل.")
     lines.append("ملحوظة: دي خطة على الورق — مفيش أي إنفاق بيحصل من جارفيس.")

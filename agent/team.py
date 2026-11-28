@@ -139,6 +139,18 @@ def review_result(result, goal):
     return (not issues), issues
 
 
+def _dedupe_lines(text):
+    """يشيل السطور المكررة بالظبط من النتيجة — الفشل بيتقال مرة واحدة."""
+    seen = set()
+    out = []
+    for line in str(text or "").split("\n"):
+        if line.strip() and line in seen:
+            continue
+        seen.add(line)
+        out.append(line)
+    return "\n".join(out)
+
+
 class TeamRunner:
     """بيشغّل خطة: كل خطوة عند الوكيل بتاعها، والنتيجة بتتجمع،
     والمراجع بيراجع في الآخر (ويرجّع الشغل مرة واحدة لو فيه مشكلة)."""
@@ -149,6 +161,11 @@ class TeamRunner:
 
     def _log(self, agent, step, result, ok=True):
         entry = {"agent": agent, "step": step, "result": result, "ok": ok}
+        # نفس السطر بالظبط ميتسجلش مرتين ورا بعض — الفشل بيتقال مرة واحدة.
+        if (self.log and self.log[-1]["agent"] == agent
+                and self.log[-1]["step"] == step
+                and self.log[-1]["result"] == result):
+            return self.log[-1]
         self.log.append(entry)
         return entry
 
@@ -158,16 +175,27 @@ class TeamRunner:
         subject = extract_subject(goal)
         if agent == "researcher":
             answer = search_knowledge(goal, self.base_dir)
-            result = answer or "مفيش إجابة جاهزة في المعرفة المحفوظة عن الموضوع ده."
-            return self._log(agent, step["title"], result, True)
+            if answer:
+                return self._log(agent, step["title"], answer, True)
+            # مفيش إجابة: فشل واضح مرة واحدة، مش سطر بيتكرر في النتيجة.
+            return self._log(agent, step["title"],
+                             "مفيش إجابة جاهزة في المعرفة المحفوظة عن الموضوع ده.",
+                             False)
         if agent == "coder":
             try:
                 from coder.generate import generate_function
                 _name, code, _test, known = generate_function(goal)
-                result = code if known else "النمط مش معروف — اتعمل هيكل فاضي، كمّل المنطق بنفسك."
+                if known:
+                    return self._log(agent, step["title"], code, True)
+                # نمط مش معروف: فشل واضح مرة واحدة — مش هيكل فاضي بيتكرر.
+                return self._log(
+                    agent, step["title"],
+                    "المبرمج مقدرش يولّد كود للمهمة دي — النمط مش من "
+                    "الأنماط التسعة الجاهزة، ومحتاج الموديل الاختياري "
+                    "أو كود يتكتب يدويًا.", False)
             except Exception:  # noqa: BLE001 - المبرمج مش لازم يوقّع الفريق
-                result = "مساعد المبرمج مش متاح في النسخة دي."
-            return self._log(agent, step["title"], result, True)
+                return self._log(agent, step["title"],
+                                 "مساعد المبرمج مش متاح في النسخة دي.", False)
         if agent == "marketer":
             try:
                 from marketing.campaign import format_campaign, plan_campaign
@@ -183,6 +211,7 @@ class TeamRunner:
             parts = [e["result"] for e in self.log if e["ok"]]
             result = "\n\n".join(parts) if parts else f"ملخص عن {goal}: مفيش تفاصيل جاهزة."
             return self._log(agent, step["title"], result, True)
+        # أي وكيل تاني: النتيجة الفاشلة مبتتجمعش في المسودة.
         if agent == "reviewer":
             result = context.get("draft", "")
             ok, issues = review_result(result, goal)
@@ -202,11 +231,14 @@ class TeamRunner:
                 entry = self._run_step(step, plan, context)
                 if not entry["ok"]:
                     # المراجع رجّع الشغل مرة واحدة: أعد تشغيل آخر خطوة
-                    # منتجة (مش المراجع) مرة واحدة بس، وبعدين راجع تاني.
-                    warnings.append("المراجع رجّع الشغل مرة — إعادة تشغيل آخر خطوة منتجة.")
+                    # منتجة (مش المراجع) مرة واحدة بس — وبس لو كانت ناجحة.
+                    # خطوة فاشلة أصلًا مش بتتعاد: تكرار الفشل نفسه مش حل.
                     productive = [s for s in plan["steps"]
                                   if s["agent"] not in ("reviewer",)]
-                    if productive:
+                    last_ok = [e for e in self.log
+                               if e["agent"] not in ("reviewer",) and e["ok"]]
+                    if productive and last_ok:
+                        warnings.append("المراجع رجّع الشغل مرة — إعادة تشغيل آخر خطوة منتجة.")
                         self._run_step(productive[-1], plan, context)
                         draft = "\n\n".join(e["result"] for e in self.log
                                             if e["agent"] not in ("reviewer",) and e["ok"])
@@ -214,13 +246,16 @@ class TeamRunner:
                         entry2 = self._run_step(step, plan, context)
                         if not entry2["ok"]:
                             warnings.append("المراجعة لسه لاقية مشاكل بعد الإعادة — النتيجة بتتسلم بتحذير.")
+                    else:
+                        warnings.append("المراجعة لقت مشاكل وآخر خطوة منتجة فشلت أصلًا — مش هتتعاد، النتيجة بتتسلم بتحذير.")
                 continue
             entry = self._run_step(step, plan, context)
-            if step["agent"] in ("marketer", "coder", "writer"):
+            # المسودة من النتائج الناجحة بس — الفشل مبيتجمعش فيها.
+            if entry["ok"] and step["agent"] in ("marketer", "coder", "writer"):
                 draft = entry["result"]
-            elif step["agent"] == "researcher" and not draft:
+            elif entry["ok"] and step["agent"] == "researcher" and not draft:
                 draft = entry["result"]
-        result = draft or "مفيش نتيجة."
+        result = _dedupe_lines(draft) if draft else "مفيش نتيجة."
         reviewed = any(e["agent"] == "reviewer" for e in self.log)
         return {"plan": plan, "log": self.log, "result": result,
                 "reviewed": reviewed, "warnings": warnings}

@@ -52,12 +52,17 @@ def _detect_persona(product):
     return _DEFAULT_AUDIENCE, list(_DEFAULT_CHANNELS)
 
 
-def plan_campaign(product, audience=None, budget=None, lang="ar"):
-    """يرجّع خطة حملة كاملة كقاموس. budget: رقم اختياري (جنيه) — لو مفيش،
-    بنعرض النسب بس. مفيش أي إنفاق بيحصل — دي خطة على الورق بس."""
+def plan_campaign(product, audience=None, budget=None, currency=None, lang="ar"):
+    """يرجّع خطة حملة كاملة كقاموس. budget: رقم اختياري — لو مفيش،
+    بنعرض النسب بس. العملة بتتكشف من نص المنتج (أبوظبي -> درهم).
+    مفيش أي إنفاق بيحصل — دي خطة على الورق بس."""
     product = (product or "").strip()
     if not product:
         return None
+    from marketing.budget import detect_currency
+    _code, currency_label = (detect_currency(product) if not currency
+                             else (currency, {"AED": "درهم", "EGP": "جنيه",
+                                              "SAR": "ريال", "USD": "دولار"}.get(currency, currency)))
     detected_audience, channels = _detect_persona(product)
     audience = (audience or "").strip() or detected_audience
     split = _BUDGET_SPLITS.get(len(channels), [100 // len(channels)] * len(channels))
@@ -73,6 +78,8 @@ def plan_campaign(product, audience=None, budget=None, lang="ar"):
         "channels": channels,
         "message": f"{product} — الحل اللي بتدوّر عليه، بجودة تستاهلها وسعر مناسب.",
         "budget": budget,
+        "currency": _code,
+        "currency_label": currency_label,
         "budget_split": budget_split,
         "timeline": [{"week": w, "action": a} for w, a in _TIMELINE],
         "goal": f"زيادة الوعي بـ {product} وتحويل المهتمين لعملاء خلال 4 أسابيع.",
@@ -89,9 +96,10 @@ def format_campaign(plan, lang="ar"):
              f"القنوات: {', '.join(plan['channels'])}",
              f"الرسالة الأساسية: {plan['message']}",
              "تقسيم الميزانية:"]
+    cur = plan.get("currency_label", "جنيه")
     for entry in plan["budget_split"]:
         if "amount" in entry:
-            lines.append(f"  • {entry['channel']}: {entry['percent']}% ({entry['amount']} جنيه)")
+            lines.append(f"  • {entry['channel']}: {entry['percent']}% ({entry['amount']} {cur})")
         else:
             lines.append(f"  • {entry['channel']}: {entry['percent']}%")
     lines.append("الجدول الزمني:")

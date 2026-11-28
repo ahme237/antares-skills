@@ -972,6 +972,12 @@ def handle_agent(text, lang, input_func, print_func):
                  f"الوضع: {decision['mode']} — {decision['reason']}"]
         if decision["agent"] != "unknown":
             lines.append(f"الوكيل: {decision['agent']}")
+        # افتراضات مستنتجة من نص المهمة (مش أسئلة): بتتطبع عشان
+        # أحمد يصححها لو غلط — والشغل مش بيقف عليها.
+        if decision.get("inferred"):
+            lines.append("افتراضات هستخدمها (قول لو غلط):")
+            for _key, assumption in decision["inferred"]:
+                lines.append(f"  • {assumption}")
         if decision["questions"]:
             lines.append("عشان أشتغل صح، محتاج إجابات — بدل ما أخمن:")
             for _key, q in decision["questions"]:
@@ -1127,7 +1133,7 @@ def handle_marketing(text, lang, input_func, print_func):
         analysis = marketing_analyze_competitor(pasted)
         _marketing_reply(print_func, f"تحليل المنافس: {analysis['positioning']}",
                          marketing_format_analysis({"competitors": [analysis],
-                                                    "shared_keywords": [], "shared_gaps": []}, lang))
+                                                    "shared_keywords": [], "shared_gaps": []}))
         log_event(text, "marketing_competitor", True)
         return True
 
@@ -1148,7 +1154,7 @@ def handle_marketing(text, lang, input_func, print_func):
                    f"2) ابدأ بميزانية صغيرة وقيس — والصق نص صفحة منافس بأمر 'حلّل منافس:' عشان تحليل أدق.\n"
                    + marketing_format_budget(budget, lang))
         _marketing_reply(print_func,
-                         f"خطة منافسة لـ {product}: ابدأ بـ {budget['starting_budget']} جنيه، وأعد استثمار {budget['reinvest_pct']}% من الأرباح.",
+                         f"خطة منافسة لـ {product}: ابدأ بـ {budget['starting_budget']} {budget.get('currency_label', 'جنيه')}، وأعد استثمار {budget['reinvest_pct']}% من الأرباح.",
                          details)
         log_event(text, "marketing_competition", True)
         return True
@@ -1272,7 +1278,11 @@ def handle_mcp(text, lang, input_func, print_func):
 
 def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done=False):
     """voice_greeting_done: في وضع الصوت، VoiceSession.run() قالت تحية
-    الصحيان خلاص — فأول صحيان جوّه main مبيقولهاش تاني (منع التكرار)."""
+    الصحيان خلاص — فأول صحيان جوّه main مبيقولهاش تاني (منع التكرار).
+    جلسة جديدة = قرار معلّق فاضي: سؤال معلّق من جلسة قديمة مينفعش
+    يبلع أول إدخال في الجلسة الجديدة (كان بيحصل في الاختبارات)."""
+    global _PENDING_DECISION
+    _PENDING_DECISION = None
     if show_hud:
         # افتح شاشة التشغيل (HUD) في المتصفح — بس لو اتطلبت بـ --hud.
         try:
@@ -1339,7 +1349,7 @@ def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done
             print_func("جارفيس:", HELP_TEXT_AR if lang == "ar" else HELP_TEXT_EN)
             continue
         # إجابات على أسئلة "قرر بنفسك" المعلقة — بتتجمع لحد ما تخلص.
-        global _PENDING_DECISION
+        # (الـ global فوق في أول main() — مينفعش يتكرر هنا بعد التعيين.)
         if _PENDING_DECISION:
             remaining = [q for q in _PENDING_DECISION["questions"]
                          if q[0] not in _PENDING_DECISION["answers"]]

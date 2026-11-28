@@ -195,9 +195,13 @@ def test_router_unknown_is_honest():
 
 
 def test_decider_asks_budget_question_when_missing():
+    # تغيّر السلوك في FIXES-v3: الميزانية بقت افتراض معلن
+    # ("زي المنافسين أو أقل منهم") مش سؤال بيوقّف الشغل.
+    # الجمهور لسه بيتسأل عنه لما مفيش مكان مذكور في المهمة.
     decision = decide("اعمل حملة تسويقية كاملة لمطعم")
     assert decision["mode"] == "team"
-    assert any("الميزانية" in q for _key, q in decision["questions"])
+    assert not any("الميزانية" in q for _key, q in decision["questions"])
+    assert any("الميزانية" in a for _key, a in decision["inferred"])
     assert any("الجمهور" in q for _key, q in decision["questions"])
 
 

@@ -112,8 +112,9 @@ def analyze_competitors(competitors):
             "shared_gaps": shared_gaps}
 
 
-def format_analysis(analysis):
-    """ينسّق تحليل المنافسين كنص عربي جاهز."""
+def format_analysis(analysis, lang="ar"):
+    """ينسّق تحليل المنافسين كنص عربي جاهز.
+    lang اختيارية (للتوافق مع باقي دوال التنسيق اللي بتاخد lang)."""
     if not analysis or not analysis.get("competitors"):
         return ("مفيش تحليل — الصق نص صفحة منافس عامة، مثلًا: "
                 "حلّل منافس: <النص>")
