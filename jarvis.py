@@ -60,6 +60,21 @@ try:
 except Exception:  # noqa: BLE001 - لو memory.py فيه مشكلة، جارفيس يكمل من غير ذاكرة
     Memory = None
 
+try:
+    from media.image import describe_image as media_describe_image
+    from media.image import format_description as media_format_description
+    from media.image import short_summary as media_image_short_summary
+    from media.video import format_summary as media_format_summary
+    from media.video import short_summary as media_video_short_summary
+    from media.video import summarize_video as media_summarize_video
+except Exception:  # noqa: BLE001 - لو مجلد media فيه مشكلة، جارفيس يكمل من غير فهم صور/فيديو
+    media_describe_image = None
+    media_format_description = None
+    media_image_short_summary = None
+    media_summarize_video = None
+    media_format_summary = None
+    media_video_short_summary = None
+
 # الموديل اللغوي والذاكرة بيتعملوا بتأجيل (lazy) — عشان جارفيس يشتغل
 # حتى لو Ollama مش مثبّت، وعشان الاختبارات تقدر تستبدلهم ببدائل وهمية.
 _LLM = None
@@ -119,6 +134,8 @@ HELP_TEXT_AR = (
     "• شغّل demo/broken_example.py وصلّح الخطأ — يشغّل ملف ويشرح الغلط ويقترح إصلاحًا\n"
     "• اكتب دالة تجمع الأرقام الزوجية — يولّد دالة + اختبارها (بيستنى موافقتك قبل الحفظ)\n"
     "• افحص أمان demo/sample.py — فحص أمني دفاعي للكود (من غير كود هجومي)\n"
+    "• اوصف الصورة media/sample.png — يوصف صورة بالعربي (أبعاد + ألوان + نص لو OCR مثبّت)\n"
+    "• لخّص الفيديو media/sample.mp4 — يلخّص فيديو قصير (لحد 30 ثانية)\n"
     "• حالة الموديل — يقولك الموديل اللغوي (Ollama) شغال ولا لأ\n"
     "• افتكر ... — يحفظ حاجة عنك (مشروع/تفضيل/قرار) — عمره ما بيحفظ باسورد\n"
     "• إيه اللي فاكره عني؟ — يعرض كل اللي فاكره — انسى ... بيمسح\n"
@@ -139,6 +156,8 @@ HELP_TEXT_EN = (
     "• run demo/broken_example.py and fix the error — run a file, explain the error, suggest a fix\n"
     "• write a function that sums even numbers — generate a function + its test (asks before saving)\n"
     "• security scan demo/sample.py — defensive security scan of code (no exploit code)\n"
+    "• describe image media/sample.png — describe an image in Arabic (size + colors + text if OCR installed)\n"
+    "• summarize video media/sample.mp4 — summarize a short video (up to 30 seconds)\n"
     "• model status — is the local language model (Ollama) running?\n"
     "• remember ... — save something about you (never a password)\n"
     "• what do you remember — show everything I remember — forget ... removes it\n"
@@ -692,6 +711,73 @@ def handle_coder(text, lang, input_func, print_func):
     return False
 
 
+# ---------- فهم الصور والفيديو (media/) ----------
+# أوفلاين على جهاز أحمد: تحليل Pillow + OCR لو مثبّت + موديل رؤية
+# محلي لو شغال. مفيش صورة بتتبعت للإنترنت، ومفيش تعرّف وشوش أبدًا.
+
+_MEDIA_AVAILABLE = media_describe_image is not None
+_MEDIA_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif",
+               ".mp4", ".mov", ".mkv", ".webm", ".avi")
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+
+
+def _resolve_media_path(text):
+    """يطلع مسار ملف وسائط من الأمر، جوّه مجلد المشروع بس.
+    بيرفض '..' والمسارات المطلقة برّه المشروع — زي ملفات الكود."""
+    for token in (text or "").replace(",", " ").split():
+        token = token.strip("\"'").strip()
+        if token.lower().endswith(_MEDIA_EXTS):
+            if ".." in token:
+                return None
+            if os.path.isabs(token):
+                full = os.path.abspath(token)
+            else:
+                full = os.path.join(BASE_DIR, token)
+            full = os.path.abspath(full)
+            if not full.startswith(BASE_DIR + os.sep):
+                return None
+            return full
+    return None
+
+
+def handle_media(text, lang, input_func, print_func):
+    """أوامر فهم الوسائط. يرجّع True لو اتعامل مع الأمر، وFalse لو مش أمر وسائط."""
+    if not _MEDIA_AVAILABLE:
+        return False
+    low = text.strip().lower()
+    is_image = ("اوصف الصورة" in text or "اوصف صورة" in text or "اوصف" in text and "صورة" in text
+                or "describe image" in low or "describe the image" in low
+                or "what is in this image" in low or "what's in this image" in low)
+    is_video = ("لخّص الفيديو" in text or "لخص الفيديو" in text or "لخّص فيديو" in text
+                or "summarize video" in low or "summarize the video" in low
+                or "summarise video" in low)
+    if not is_image and not is_video:
+        return False
+    path = _resolve_media_path(text)
+    if not path:
+        _coder_reply(print_func,
+                     "أوصف/ألخّص ملف إيه؟ اكتب مثلًا: اوصف الصورة media/sample.png" if lang == "ar"
+                     else "Describe/summarize which file? Example: describe image media/sample.png")
+        return True
+    if is_video or path.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".avi")):
+        info = media_summarize_video(path)
+        if "error" in info:
+            _coder_reply(print_func, info["error"])
+        else:
+            _coder_reply(print_func, media_video_short_summary(info, lang),
+                         media_format_summary(info, lang))
+        log_event(text, "media_summarize_video", "error" not in info)
+        return True
+    info = media_describe_image(path)
+    if "error" in info:
+        _coder_reply(print_func, info["error"])
+    else:
+        _coder_reply(print_func, media_image_short_summary(info, lang),
+                     media_format_description(info, lang))
+    log_event(text, "media_describe_image", "error" not in info)
+    return True
+
+
 def main(input_func=input, print_func=print, show_hud=False):
     if show_hud:
         # افتح شاشة التشغيل (HUD) في المتصفح — بس لو اتطلبت بـ --hud.
@@ -756,6 +842,11 @@ def main(input_func=input, print_func=print, show_hud=False):
         # مساعد المبرمج — قبل وضع المحاضر عشان "اشرح الكود" بتبدأ بـ "اشرح"
         # زي أمر المحاضر، فلازم الكود يتفحص الأول.
         if handle_coder(user_text, lang, input_func, print_func):
+            if _sleep_if_stop_requested():
+                awake = False
+            continue
+        # فهم الصور والفيديو — قبل وضع المحاضر عشان "اوصف" مش أمر محاضر.
+        if handle_media(user_text, lang, input_func, print_func):
             if _sleep_if_stop_requested():
                 awake = False
             continue

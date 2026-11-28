@@ -18,6 +18,15 @@ pyttsx3==2.90
 SpeechRecognition==3.17.0
 PyAudio==0.2.14
 
+# فهم الصور والفيديو (media/ — أوصف الصورة / لخّص الفيديو):
+# - Pillow: تحليل الصور (أبعاد + ألوان + سطوع) — أساسية.
+# - ffmpeg: برنامج منفصل مش pip — ثبّته على ويندوز (شوف MEDIA-SETUP.md).
+Pillow==10.2.0
+
+# اختياري — قراءة نص من الصور (OCR): pip install pytesseract==0.3.13
+# + ثبّت برنامج Tesseract نفسه على ويندوز مع بيانات العربي (ara) — شوف MEDIA-SETUP.md.
+# من غيره جارفيس بيكمل من غير OCR وبيقول كده صراحة.
+
 # اختياري — تعرّف صوتي أوفلاين (Vosk): pip install vosk==0.3.45
 # + نزّل موديل صغير من https://alphacephei.com/vosk/models
 #   عربي: vosk-model-small-ar-0.22.zip (~45MB) -> voice/models/vosk-ar/
