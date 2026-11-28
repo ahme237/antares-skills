@@ -7,6 +7,11 @@ import html
 import os
 import re
 
+try:
+    from commands import say as _say  # في وضع الصوت، رسايل البناء بتتقال بصوت
+except Exception:  # noqa: BLE001 - لو commands مش متاح، الطباعة العادية
+    _say = print
+
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sites")
 
 
@@ -22,7 +27,7 @@ def create_site(name, title=None, confirm_func=None):
     عشان تعديلات أحمد متضيعش بصمت.
     العنوان بيتهرّب (escape) قبل ما يتحط في الـ HTML."""
     if not _valid_name(name):
-        print("جارفيس: اسم الموقع لازم حروف أو أرقام أو شرطة بس، مثلًا: mysite")
+        _say("جارفيس: اسم الموقع لازم حروف أو أرقام أو شرطة بس، مثلًا: mysite")
         return None
     title = html.escape(title or name)
     folder = os.path.join(BASE, name)
@@ -36,11 +41,11 @@ def create_site(name, title=None, confirm_func=None):
             except (EOFError, StopIteration):
                 # F-NEW-3: مفيش إجابة تأكيد (جلسة مكتوبة خلصت) — نرفض
                 # الكتابة فوق الموقع بهدوء، من غير ما نوقّع البرنامج.
-                print(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")
+                _say(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")
                 return folder
             overwrite = answer in ("نعم", "yes", "y")
         if not overwrite:
-            print(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")
+            _say(f"جارفيس: الموقع {name} موجود أصلًا — مكتبتش فوقه. غيّر الاسم أو امسحه الأول.")
             return folder
     os.makedirs(folder, exist_ok=True)
 
@@ -74,10 +79,10 @@ button { padding: 12px 24px; font-size: 18px; cursor: pointer; border: 0; border
     for fname, content in (("index.html", index), ("style.css", css), ("script.js", js)):
         with open(os.path.join(folder, fname), "w", encoding="utf-8") as f:
             f.write(content)
-    print(f"جارفيس: عملت الموقع في {folder}")
-    print("جارفيس: عشان تشوفه، اكتب في التيرمينال من جوه المجلد: python -m http.server 8080")
-    print("جارفيس: وبعدين افتح في المتصفح: http://localhost:8080")
-    print("جارفيس: (المنفذ 8080 عشان الباك-إند شغال على 8000 — متشغلهمش على نفس المنفذ.)")
+    _say(f"جارفيس: عملت الموقع في {folder}")
+    _say("جارفيس: عشان تشوفه، اكتب في التيرمينال من جوه المجلد: python -m http.server 8080")
+    _say("جارفيس: وبعدين افتح في المتصفح: http://localhost:8080")
+    _say("جارفيس: (المنفذ 8080 عشان الباك-إند شغال على 8000 — متشغلهمش على نفس المنفذ.)")
     return folder
 
 

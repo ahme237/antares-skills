@@ -7,8 +7,9 @@
 # - فيه شبكة عصبية صغيرة (neural_net/) بتصنّف نية الأمر لما يتقال بصياغة مختلفة،
 #   وبيسجّل كل أمر في logs/learning_log.csv عشان إعادة التدريب (neural_net/retrain.py).
 #   الشبكة دي مصنّف نوايا بس — مش LLM ومش بتعدّل نفسها.
-# - الصوت الحقيقي والتسقيف (clap) محتاجين مايك على جهاز أحمد نفسه.
-#   النسخة دي بتشتغل بالكتابة، والصوت موثّق كخطوة تانية في README.md — مش مدّعي إنه شغال.
+# - الصوت والتسقيف (clap) في voice/ من v2: شغّل بـ python jarvis.py --voice.
+#   الكود جاهز ومختبَر على صوت اصطناعي، بس التجربة الحية بالمايك لازم
+#   تتم على جهاز أحمد نفسه (الـ VM هنا مفيهوش مايك) — شوف voice/test_mic.py.
 # - التحكم الكامل (admin) مش مفتوح لوحده: الأوامر الخطيرة لازم "نعم" صريحة كل مرة.
 
 import csv
@@ -357,7 +358,7 @@ def boot_lines():
         "[OK] Neural net — الشبكة العصبية: جاهزة" if neural_ok else "[--] Neural net — الشبكة العصبية: مش مثبّتة (NumPy)",
         f"[OK] Knowledge — ملف المعرفة: {knowledge_count} سؤال وجواب",
         "[OK] Language — اللغة: عربي + English",
-        "[..] Voice & clap — الصوت والتسقيف: خطوة تانية (محتاجين المايك)",
+        "[OK] Voice & clap — الصوت والتسقيف: جاهز (شغّل: python jarvis.py --voice)",
         "Good morning Ahmed — صباح الخير يا أحمد",
         "==============================================",
     ]
@@ -477,7 +478,7 @@ def main(input_func=input, print_func=print, show_hud=False):
     lecturer_mode = False
     print_func("جارفيس نايم... اكتب (جارفيس) أو (jarvis) عشان تصحّيه.")
     print_func(f"Jarvis is sleeping... type (jarvis) to wake him. | أنا عارف {len(pairs)} سؤال وجواب من knowledge.txt.")
-    print_func("ملحوظة: النسخة دي بالكتابة. الصوت والتسقيف محتاجين المايك على جهازك — شوف README.md.")
+    print_func("ملحوظة: دي النسخة الكتابية. للصوت والتسقيف شغّل: python jarvis.py --voice (شوف README.md).")
     print_func("اكتب (مساعدة) عشان تشوف الأوامر — و(قف) عشان أنيّمه، و(اخرج) عشان تقفل.")
     while True:
         try:
@@ -596,4 +597,10 @@ def main(input_func=input, print_func=print, show_hud=False):
 
 
 if __name__ == "__main__":
-    main(show_hud="--hud" in sys.argv)
+    if "--voice" in sys.argv:
+        # وضع الصوت (v2): صحيان بالتسقيف/كلمة + استماع + رد صوتي.
+        # من غير --voice بيشتغل بالكتابة زي قبل كده بالظبط.
+        from voice.jarvis_voice import run_voice
+        run_voice(show_hud="--hud" in sys.argv)
+    else:
+        main(show_hud="--hud" in sys.argv)

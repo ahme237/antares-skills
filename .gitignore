@@ -8,3 +8,6 @@ sites/*/
 *.log
 logs/*.csv
 !logs/.gitkeep
+# موديلات Vosk الصوتية (بتنزل على الجهاز بس — مش كود ومش في الريبو):
+voice/models/vosk-*/
+voice/models/*.zip

@@ -2,23 +2,33 @@
 
 Ahmed chose voice/clap first (28 Nov 2026). Goal: expo-ready voice Jarvis on his Windows PC.
 
-## What will be built
-1. **Wake:** double-clap detection (energy spikes, <0.6s apart) OR wake word "يا جارفيس" / "jarvis". Double-clap is primary — reliable, no training data needed. Single clap / door / TV must NOT wake it (require 2 spikes + quiet gap).
-2. **Listen:** microphone via HP H100 USB headset. Speech-to-text: offline-first attempt (Vosk small Arabic+English models if feasible), fallback to online recogniser. Arabic (Egyptian) + English.
-3. **Speak:** text-to-speech, Arabic + English, male voice, medium pitch. Offline pyttsx3 first; note its Arabic voice quality on Windows is weak — test and report honestly.
-4. **Loop:** wake → "نعم يا أحمد؟" → listen command → run existing jarvis.py logic (safe/dangerous gates unchanged) → speak reply → back to listening for 10s → sleep. "قف" stops everything, voice too.
-5. **Safety:** voice commands go through the SAME approval gate — dangerous commands still need spoken "نعم" and are never auto-executed. Voice never bypasses the backend filter.
+## الحالة: ✅ مبني ومختبَر (28 نوفمبر 2026) — 107/107 اختبار
+الاختبارات كانت 79، وبقت **107** بعد إضافة 28 اختبار صوت (tests/test_voice.py).
 
-## Testing (must be honest about limits)
-- Unit tests with synthetic WAV files: double-clap detected, single clap ignored, silence ignored, noise ignored.
-- Live mic test can ONLY run on Ahmed's Windows PC — this VM has no mic. Deliver a `test_mic.py` he runs once: prints mic level, clap detection live.
-- Expo fallback: if mic fails on stage, `--text` mode still works.
+## اللي اتنفذ
+1. **Wake — ✅:** `voice/wake.py` — كاشف تسقيف مزدوج (طفرتين طاقة بفاصل 0.15–0.6 ثانية، خلفية متكيفة، فترة تهدئة 1 ثانية) + كلمة صحيان "يا جارفيس"/"jarvis". تسقيفة واحدة / خبطة باب / تلفزيون / ضوضاء مستمرة / سكوت = مش صحيان (مختبَر على صوت اصطناعي).
+2. **Listen — ✅:** `voice/listen.py` — أوفلاين أولًا (Vosk لو الموديل متنزّل في `voice/models/`)، وبعدين Google أونلاين عبر SpeechRecognition. لو مفيش باك-إند، رسالة واضحة بدل ما يوقّع البرنامج. موديلات Vosk **متنزّلتش** هنا عمدًا — كل واحد ~40–45MB، والروابط والخطوات في `voice/models/README.md`.
+3. **Speak — ✅:** `voice/speak.py` — pyttsx3 أوفلاين، إنجليزي بصوت رجالي (David)، عربي بصوت Hoda. لو المحرك فشل (زي لينكس من غير espeak — اتحقق هنا فعلًا)، بيقع على وضع الطباعة من غير ما يوقّع البرنامج.
+4. **Loop — ✅:** `voice/jarvis_voice.py` — صحيان → "نعم يا أحمد؟" → استماع → تنفيذ عبر `jarvis.main` نفسه → رد صوتي → 10 ثواني سكوت بيرجعوه نايم. "قف" بتوقف كل حاجة حتى الصوت. التشغيل: `python jarvis.py --voice`.
+5. **Safety — ✅:** الحلقة مش بتنفذ أي أمر بنفسها — كل حاجة بتعدّي على `jarvis.main` وبوابة الموافقة نفسها. الأوامر الخطيرة لازم "نعم" منطوقة، وسؤال الموافقة نفسه بيتقال بصوت (آلية `ANNOUNCE` في `commands.py` — كل رسايل الأوامر وبناء المواقع بتتقال بصوت في وضع الصوت، وبتفضل طباعة عادية في الوضع النصي). مختبَر: أمر مسح بالصوت + "لا" = مفيش أي تنفيذ.
+6. **test_mic — ✅:** `voice/test_mic.py` — فحص مايك بأمر واحد على جهاز أحمد (أجهزة المايك + مستوى صوت حي + رصد تسقيف 20 ثانية + تجربة "يا جارفيس").
 
-## Files to add (v2)
-- `voice/wake.py` — clap detector (pure Python, no heavy deps)
-- `voice/listen.py` — STT wrapper
-- `voice/speak.py` — TTS wrapper
-- `voice/jarvis_voice.py` — voice loop wiring into jarvis.py
-- `voice/test_mic.py` — one-command mic check for Ahmed's PC
-- `tests/test_voice.py` — synthetic-audio tests
-- Update `requirements.txt` (pinned), `README.md` (Windows run steps)
+## اللي لسه محتاج جهاز أحمد (المايك) — لم يُختبر هنا
+الـ VM اللي اتبنى عليه الكود مفيهوش مايك، فدي لازم تتم على جهازه هو:
+1. `pip install -r requirements.txt` على ويندوز (Python 3.10–3.12).
+2. `python -m voice.test_mic` — يتأكد إن سماعة HP H100 ظاهرة وإن التسقيف بيتسمع.
+3. `python jarvis.py --voice` — جرّب: تسقيفتين → "نعم يا أحمد؟" → "الساعة كام" → رد صوتي.
+4. جرّب أمر خطير بالصوت ("امسح ملف test.txt") وقول "لا" — لازم يتلغي.
+5. (اختياري) نزّل موديل Vosk لو عايز أوفلاين — شوف `voice/models/README.md`.
+
+## معروف في v2 (مش مخفي)
+- صوت ويندوز العربي الجاهز هو Hoda (ست) — مفيش صوت عربي رجالي مدمج؛ الصوت الرجالي التالت بتاع Muse مش متاح أوفلاين.
+- دقة Google STT في اللهجة المصرية كويسة بس مش مثالية؛ Vosk الصغير أقل.
+- ردّ "اتعلم مهارة" لسه بيتطبع بس في وضع الصوت (مش بيتقال) — الخطوة الجاية.
+- مقاطعة جارفيس وهو بيتكلم (barge-in) مش موجودة — "قف" بتتسمع بين الردود.
+- لو المايك خذل في المعرض، الوضع النصي `python jarvis.py` هو النسخة الاحتياطية.
+
+## Files (v2)
+- `voice/__init__.py`, `voice/wake.py`, `voice/listen.py`, `voice/speak.py`, `voice/jarvis_voice.py`, `voice/test_mic.py`, `voice/models/README.md`
+- `tests/test_voice.py` (28 اختبار)
+- معدّلة: `jarvis.py` (علامة `--voice` + سطر التشغيل)، `commands.py` (آلية `ANNOUNCE` + كل الطباعات عبر `say()`)، `webdev.py` (رسايل البناء عبر `say()`)، `requirements.txt` (pyttsx3 2.90 / SpeechRecognition 3.17.0 / PyAudio 0.2.14)، `README.md`، `.gitignore` (موديلات Vosk)

@@ -42,6 +42,25 @@ LAST_OUTCOME = {"intent": None, "success": False}
 # اتقالت كلمة إيقاف أثناء سؤال الموافقة؟ jarvis.py بينيّم جارفيس ساعتها.
 STOP_REQUESTED = False
 
+# وضع الصوت: لو ANNOUNCE متظبطة (دالة بتاخد نص)، كل رسالة "جارفيس:"
+# بتتقال بصوت كمان — مش بتتطبع بس. الوضع النصي بيسيبها None،
+# فمفيش أي تغيير في السلوك العادي. jarvis_voice بيظبطها ويرجعها.
+ANNOUNCE = None
+
+
+def say(*parts):
+    """يطبع رسالة 'جارفيس: ...'، ولو وضع الصوت شغال بينطقها كمان."""
+    text = " ".join(str(p) for p in parts)
+    print(text)
+    if ANNOUNCE is not None:
+        msg = text[len("جارفيس:"):].strip() if text.startswith("جارفيس:") else text
+        if msg:
+            try:
+                ANNOUNCE(msg)
+            except Exception:  # noqa: BLE001 - فشل النطق مش لازم يوقّع الأمر
+                pass
+
+
 
 def _normalize_name(name):
     """يطبّع اسم ملف زي ما ويندوز بيشوفه: بلا مسافات/نقط زايدة في الآخر،
@@ -61,34 +80,34 @@ def _open_url(url, label_ar, label_en, lang):
     """يفتح رابط في المتصفح. مش بينجح دايمًا من غير واجهة، فبنبلّغ وبنكمل."""
     try:
         webbrowser.open(url)
-        print("جارفيس:", label_ar if lang == "ar" else label_en)
+        say("جارفيس:", label_ar if lang == "ar" else label_en)
     except Exception as e:  # noqa: BLE001 - عايزين البرنامج ميقعش أبدًا
-        print("جارفيس:", "مقدرتش أفتح المتصفح دلوقتي:" if lang == "ar" else "Could not open the browser now:", e)
+        say("جارفيس:", "مقدرتش أفتح المتصفح دلوقتي:" if lang == "ar" else "Could not open the browser now:", e)
 
 
 def _ask_approval(lang, what_ar, what_en, input_func):
     """يسأل عن الموافقة قبل أي أمر خطير، ويرجّع True بس لو قال نعم/yes."""
     global STOP_REQUESTED
-    print("جارفيس: ⚠️ " + (f"أمر خطير: {what_ar}" if lang == "ar" else f"Dangerous command: {what_en}"))
+    say("جارفيس: ⚠️ " + (f"أمر خطير: {what_ar}" if lang == "ar" else f"Dangerous command: {what_en}"))
     if lang == "ar":
-        print("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. اكتب (نعم) عشان أوافق، أو (لا) عشان ألغي.")
+        say("جارفيس: ده ممكن يغيّر أو يمسح حاجة على جهازك. اكتب (نعم) عشان أوافق، أو (لا) عشان ألغي.")
     else:
-        print("جارفيس: This can change or delete something on your PC. Type (yes) to approve, or (no) to cancel.")
+        say("جارفيس: This can change or delete something on your PC. Type (yes) to approve, or (no) to cancel.")
     answer = None
     try:
         answer = input_func("أنت (نعم/لا): " if lang == "ar" else "You (yes/no): ").strip().lower()
     except (EOFError, StopIteration):
         # مفيش إدخال (جلسة مكتوبة خلصت) — يتلغي من غير ما يوقّع البرنامج.
-        print("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
+        say("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
         return False
     if answer in ("قف", "stop"):
         STOP_REQUESTED = True
-        print("جارفيس:", "وقفت. أنا نايم تاني — اكتب جارفيس عشان تصحيني." if lang == "ar"
+        say("جارفيس:", "وقفت. أنا نايم تاني — اكتب جارفيس عشان تصحيني." if lang == "ar"
               else "Stopped. Sleeping again — type jarvis to wake me.")
         return False
     if answer in ("نعم", "yes", "y"):
         return True
-    print("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
+    say("جارفيس:", "ألغيت الأمر. مفيش أي حاجة اتنفذت." if lang == "ar" else "Cancelled. Nothing was executed.")
     return False
 
 
@@ -99,18 +118,18 @@ def _safe_delete(filename, lang):
     name = _normalize_name(raw)
     if (not name or name in PROTECTED or name.startswith(".")
             or ".." in raw or "/" in raw or "\\" in raw):
-        print("جارفيس:", "رفضت: الاسم ده محمي أو مش مسموح أمسحه." if lang == "ar" else "Refused: that name is protected or not allowed.")
+        say("جارفيس:", "رفضت: الاسم ده محمي أو مش مسموح أمسحه." if lang == "ar" else "Refused: that name is protected or not allowed.")
         return False
     path = os.path.join(BASE_DIR, name)
     if not os.path.exists(path):
-        print("جارفيس:", f"الملف {name} مش موجود أصلًا." if lang == "ar" else f"File {name} does not exist.")
+        say("جارفيس:", f"الملف {name} مش موجود أصلًا." if lang == "ar" else f"File {name} does not exist.")
         return True
     try:
         os.remove(path)
-        print("جارفيس:", f"مسحت الملف {name}." if lang == "ar" else f"Deleted file {name}.")
+        say("جارفيس:", f"مسحت الملف {name}." if lang == "ar" else f"Deleted file {name}.")
         return True
     except Exception as e:  # noqa: BLE001
-        print("جارفيس:", "مقدرتش أمسحه:" if lang == "ar" else "Could not delete it:", e)
+        say("جارفيس:", "مقدرتش أمسحه:" if lang == "ar" else "Could not delete it:", e)
         return False
 
 
@@ -136,9 +155,9 @@ def handle_command(text, lang, input_func):
                 subprocess.Popen(["start", "chrome"], shell=True)
             else:
                 webbrowser.open("https://www.google.com")
-            print("جارفيس:", "فتحت كروم." if lang == "ar" else "Opened Chrome.")
+            say("جارفيس:", "فتحت كروم." if lang == "ar" else "Opened Chrome.")
         except Exception as e:  # noqa: BLE001
-            print("جارفيس:", "مقدرتش أفتح كروم:" if lang == "ar" else "Could not open Chrome:", e)
+            say("جارفيس:", "مقدرتش أفتح كروم:" if lang == "ar" else "Could not open Chrome:", e)
         _record_outcome("open_chrome", True)
         return True
     if "افتح جوجل" in text or "open google" in low:
@@ -147,21 +166,21 @@ def handle_command(text, lang, input_func):
         return True
     if "الساعة" in text or "what time" in low or "time" in low and "what" in low:
         now = datetime.datetime.now().strftime("%H:%M")
-        print("جارفيس:", f"الساعة دلوقتي {now}." if lang == "ar" else f"The time is {now}.")
+        say("جارفيس:", f"الساعة دلوقتي {now}." if lang == "ar" else f"The time is {now}.")
         _record_outcome("tell_time", True)
         return True
     if "التاريخ" in text or "what is the date" in low or "today's date" in low:
         today = datetime.date.today().isoformat()
-        print("جارفيس:", f"النهاردة {today}." if lang == "ar" else f"Today is {today}.")
+        say("جارفيس:", f"النهاردة {today}." if lang == "ar" else f"Today is {today}.")
         _record_outcome("tell_date", True)
         return True
     if "ارفع الصوت" in text or "علي الصوت" in text or "volume up" in low:
         try:
             import pyautogui  # مكتبة اختيارية — لو مش موجودة البرنامج بيكمل عادي
             pyautogui.press("volumeup")
-            print("جارفيس:", "عليت الصوت." if lang == "ar" else "Volume up.")
+            say("جارفيس:", "عليت الصوت." if lang == "ar" else "Volume up.")
         except ImportError:
-            print("جارفيس:", "مكتبة pyautogui مش مثبّتة. شغّل: pip install pyautogui" if lang == "ar"
+            say("جارفيس:", "مكتبة pyautogui مش مثبّتة. شغّل: pip install pyautogui" if lang == "ar"
                   else "pyautogui is not installed. Run: pip install pyautogui")
         _record_outcome("volume_up", True)
         return True
@@ -171,14 +190,14 @@ def handle_command(text, lang, input_func):
             os.makedirs("screenshots", exist_ok=True)
             path = os.path.join("screenshots", "shot.png")
             pyautogui.screenshot(path)
-            print("جارفيس:", f"خدت سكرين شوت وحفظتها في {path}." if lang == "ar" else f"Screenshot saved to {path}.")
+            say("جارفيس:", f"خدت سكرين شوت وحفظتها في {path}." if lang == "ar" else f"Screenshot saved to {path}.")
         except ImportError:
-            print("جارفيس:", "مكتبة pyautogui مش مثبّتة. شغّل: pip install pyautogui" if lang == "ar"
+            say("جارفيس:", "مكتبة pyautogui مش مثبّتة. شغّل: pip install pyautogui" if lang == "ar"
                   else "pyautogui is not installed. Run: pip install pyautogui")
         _record_outcome("screenshot", True)
         return True
     if "افتح مجلد" in text or "open folder" in low or "افتح المجلد" in text:
-        print("جارفيس:", f"المجلد الحالي هو: {os.getcwd()}" if lang == "ar" else f"Current folder is: {os.getcwd()}")
+        say("جارفيس:", f"المجلد الحالي هو: {os.getcwd()}" if lang == "ar" else f"Current folder is: {os.getcwd()}")
         _record_outcome("open_folder", True)
         return True
 
@@ -188,7 +207,7 @@ def handle_command(text, lang, input_func):
         filename = (text.replace("امسح ملف", "").replace("احذف ملف", "")
                     .replace("delete file", "").strip())
         if not filename:
-            print("جارفيس:", "امسح ملف إيه؟ اكتب مثلًا: امسح ملف test.txt" if lang == "ar"
+            say("جارفيس:", "امسح ملف إيه؟ اكتب مثلًا: امسح ملف test.txt" if lang == "ar"
                   else "Delete which file? Example: delete file test.txt")
             _record_outcome("delete_file", False)
             return True
@@ -201,7 +220,7 @@ def handle_command(text, lang, input_func):
         # حتى بعد الموافقة، النسخة دي بتطبع الأمر بس ومش بتنفذ تثبيت لوحدها.
         # التثبيت الحقيقي خطوة أدمن ولازم أحمد يشوف الأمر الأول.
         if _ask_approval(lang, "تثبيت برنامج على جهازك", "install a program on your PC", input_func):
-            print("جارفيس:", "تمام، وافقت. على ويندوز التثبيت بيكون بـ winget أو من الموقع الرسمي — قولي اسم البرنامج وأنا أجيبلك الأمر الصح." if lang == "ar"
+            say("جارفيس:", "تمام، وافقت. على ويندوز التثبيت بيكون بـ winget أو من الموقع الرسمي — قولي اسم البرنامج وأنا أجيبلك الأمر الصح." if lang == "ar"
                   else "OK, approved. On Windows install with winget or the official site — tell me the program name and I will give you the exact command.")
             _record_outcome("install_program", True)
         else:
@@ -209,7 +228,7 @@ def handle_command(text, lang, input_func):
         return True
     if "غير اعدادات" in text or "change system settings" in low:
         if _ask_approval(lang, "تغيير إعدادات النظام", "change system settings", input_func):
-            print("جارفيس:", "تمام، وافقت. قولي الإعداد اللي عايز تغيّره بالظبط، وأنا أقولك الخطوات قبل ما ننفذ أي حاجة." if lang == "ar"
+            say("جارفيس:", "تمام، وافقت. قولي الإعداد اللي عايز تغيّره بالظبط، وأنا أقولك الخطوات قبل ما ننفذ أي حاجة." if lang == "ar"
                   else "OK, approved. Tell me exactly which setting, and I will show the steps before we change anything.")
             _record_outcome("change_settings", True)
         else:

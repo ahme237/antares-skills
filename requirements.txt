@@ -9,6 +9,17 @@ pytest==9.2.0
 # السكرين شوت وتحريك الماوس:
 pyautogui==0.9.54
 
-# اختياري (للصوت في الخطوة التانية — مش مطلوب دلوقتي):
-# pyttsx3
-# SpeechRecognition
+# الصوت والتسقيف (v2 — python jarvis.py --voice):
+# - pyttsx3: نطق أوفلاين (SAPI5 على ويندوز). على لينكس محتاج espeak.
+# - SpeechRecognition: تعرّف صوتي أونلاين (Google، مجاني، محتاج نت).
+# - PyAudio: المايك — لازم لـ SpeechRecognition وللتسقيف الحي.
+#   على ويندوز: pip install PyAudio بيشتغل عادي. Python 3.10–3.12.
+pyttsx3==2.90
+SpeechRecognition==3.17.0
+PyAudio==0.2.14
+
+# اختياري — تعرّف صوتي أوفلاين (Vosk): pip install vosk==0.3.45
+# + نزّل موديل صغير من https://alphacephei.com/vosk/models
+#   عربي: vosk-model-small-ar-0.22.zip (~45MB) -> voice/models/vosk-ar/
+#   إنجليزي: vosk-model-small-en-us-0.15.zip (~40MB) -> voice/models/vosk-en/
+# التفاصيل في voice/models/README.md — الموديلات مش في الريبو.
