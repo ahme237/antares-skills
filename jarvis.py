@@ -50,6 +50,44 @@ except Exception:  # noqa: BLE001 - لو مجلد coder فيه مشكلة، جا
     coder_save_generated = None
     coder_scan_file = None
 
+try:
+    from llm.client import LLMClient
+except Exception:  # noqa: BLE001 - لو مجلد llm فيه مشكلة، جارفيس يكمل من غير موديل لغوي
+    LLMClient = None
+
+try:
+    from memory import Memory
+except Exception:  # noqa: BLE001 - لو memory.py فيه مشكلة، جارفيس يكمل من غير ذاكرة
+    Memory = None
+
+# الموديل اللغوي والذاكرة بيتعملوا بتأجيل (lazy) — عشان جارفيس يشتغل
+# حتى لو Ollama مش مثبّت، وعشان الاختبارات تقدر تستبدلهم ببدائل وهمية.
+_LLM = None
+_MEMORY = None
+MEMORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory.json")
+
+
+def _get_llm():
+    """عميل Ollama الوحيد — بيتعمل مرة واحدة. None لو مجلد llm مش موجود."""
+    global _LLM
+    if _LLM is None and LLMClient is not None:
+        try:
+            _LLM = LLMClient()
+        except Exception:  # noqa: BLE001 - العميل مش لازم يوقّع البرنامج
+            _LLM = False
+    return _LLM or None
+
+
+def _get_memory():
+    """ذاكرة جارفيس الوحيدة — ملف memory.json محلي. None لو memory.py مش موجود."""
+    global _MEMORY
+    if _MEMORY is None and Memory is not None:
+        try:
+            _MEMORY = Memory(MEMORY_PATH)
+        except Exception:  # noqa: BLE001 - الذاكرة مش لازم توقّع البرنامج
+            _MEMORY = False
+    return _MEMORY or None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "logs", "learning_log.csv")
 
@@ -81,6 +119,9 @@ HELP_TEXT_AR = (
     "• شغّل demo/broken_example.py وصلّح الخطأ — يشغّل ملف ويشرح الغلط ويقترح إصلاحًا\n"
     "• اكتب دالة تجمع الأرقام الزوجية — يولّد دالة + اختبارها (بيستنى موافقتك قبل الحفظ)\n"
     "• افحص أمان demo/sample.py — فحص أمني دفاعي للكود (من غير كود هجومي)\n"
+    "• حالة الموديل — يقولك الموديل اللغوي (Ollama) شغال ولا لأ\n"
+    "• افتكر ... — يحفظ حاجة عنك (مشروع/تفضيل/قرار) — عمره ما بيحفظ باسورد\n"
+    "• إيه اللي فاكره عني؟ — يعرض كل اللي فاكره — انسى ... بيمسح\n"
     "• قف — يوقف أي تنفيذ وينام تاني\n"
     "• اخرج — يقفل جارفيس"
 )
@@ -98,6 +139,9 @@ HELP_TEXT_EN = (
     "• run demo/broken_example.py and fix the error — run a file, explain the error, suggest a fix\n"
     "• write a function that sums even numbers — generate a function + its test (asks before saving)\n"
     "• security scan demo/sample.py — defensive security scan of code (no exploit code)\n"
+    "• model status — is the local language model (Ollama) running?\n"
+    "• remember ... — save something about you (never a password)\n"
+    "• what do you remember — show everything I remember — forget ... removes it\n"
     "• stop — stop everything and sleep again\n"
     "• exit — close Jarvis"
 )
@@ -599,10 +643,23 @@ def handle_coder(text, lang, input_func, print_func):
                          else "Write a function that does what? Example: write a function that sums even numbers")
             return True
         name, code, test_code, known = coder_generate_function(desc)
+        llm_used = False
+        if not known:
+            # النمط مش من الـ 9 الجاهزين — جرّب الموديل اللغوي (لو شغال).
+            # لو مش شغال، بنرجع للهيكل الفاضي وبنقول كده صراحة.
+            llm = _get_llm()
+            if llm is not None and llm.is_available():
+                generated = llm.ask_code(desc, lang=lang)
+                if generated is not None:
+                    name, code, test_code = generated
+                    known = True
+                    llm_used = True
         summary = (f"ولّدت الدالة «{name}» — ودي معاها اختبار صغير." if known and lang == "ar"
                    else f"Generated the function '{name}' — with a small test." if known
                    else "النمط ده مش معروف عندي لسه — عملت هيكل دالة فاضي بالوصف، كمّل المنطق بنفسك." if lang == "ar"
                    else "I don't know that pattern yet — I made an empty function skeleton from your description; fill in the logic yourself.")
+        if llm_used:
+            summary = ("(من الموديل اللغوي) " + summary) if lang == "ar" else "(From the language model) " + summary
         _coder_reply(print_func, summary, f"الكود:\n{code}\nالاختبار:\n{test_code}")
         saved, msg = coder_save_generated(name, code, test_code, confirm_func=input_func)
         _coder_reply(print_func, msg)
@@ -727,6 +784,51 @@ def main(input_func=input, print_func=print, show_hud=False):
             log_event(user_text, "lecturer_quiz_answers", True)
             print_func("جارفيس:", lecturer_quiz_answers_text())
             continue
+        # حالة الموديل اللغوي — بيقول الحقيقة: شغال ولا مش شغال (من غير تخمين).
+        if low in ("حالة الموديل", "حالة النموذج", "model status", "llm status",
+                   "الموديل شغال؟", "النموذج شغال؟", "حالة الـ llm"):
+            llm = _get_llm()
+            if llm is None:
+                print_func("جارفيس:", "الموديل اللغوي مش مثبّت في النسخة دي — شوف LLM-SETUP.md." if lang == "ar"
+                           else "The language model is not installed in this build — see LLM-SETUP.md.")
+            else:
+                print_func("جارفيس:", llm.status_text(lang))
+            continue
+        # الذاكرة الدائمة — "افتكر ..." / "إيه اللي فاكره عني؟" / "انسى ..."
+        # (الباسوردات بتترفض في memory.py نفسه — من غير ما تتخزن.)
+        if user_text.startswith("افتكر ") or low.startswith("remember "):
+            mem = _get_memory()
+            if mem is None:
+                print_func("جارفيس:", "الذاكرة مش شغالة في النسخة دي." if lang == "ar"
+                           else "Memory is not available in this build.")
+            else:
+                fact = user_text[len("افتكر "):].strip() if user_text.startswith("افتكر ") else user_text[len("remember "):].strip()
+                ok, msg = mem.remember(fact)
+                log_event(user_text, "memory_remember", ok)
+                print_func("جارفيس:", msg)
+            continue
+        if low in ("إيه اللي فاكره عني؟", "ايه اللي فاكره عني؟", "فاكر إيه عني؟",
+                   "فاكر ايه عني؟", "إيه اللي فاكره عني", "what do you remember",
+                   "what do you remember about me", "what do you remember?"):
+            mem = _get_memory()
+            if mem is None:
+                print_func("جارفيس:", "الذاكرة مش شغالة في النسخة دي." if lang == "ar"
+                           else "Memory is not available in this build.")
+            else:
+                print_func("جارفيس:", mem.summary_text(lang))
+            continue
+        if user_text.startswith("انسى ") or low.startswith("forget "):
+            mem = _get_memory()
+            if mem is None:
+                print_func("جارفيس:", "الذاكرة مش شغالة في النسخة دي." if lang == "ar"
+                           else "Memory is not available in this build.")
+            else:
+                target = user_text[len("انسى "):].strip() if user_text.startswith("انسى ") else user_text[len("forget "):].strip()
+                removed = mem.forget(target)
+                log_event(user_text, "memory_forget", removed > 0)
+                print_func("جارفيس:", f"تمام، نسيت {removed} حاجة." if lang == "ar"
+                           else f"OK, I forgot {removed} item(s).")
+            continue
         # تعلّم مهارة جديدة — بموافقة الأول (شوف skills/learn_skill.py)
         if ("اتعلم مهارة" in user_text or "learn skill" in low or "learn a skill" in low) and handle_learn_request:
             if handle_learn_request(user_text, lang, input_func):
@@ -771,9 +873,20 @@ def main(input_func=input, print_func=print, show_hud=False):
             else:
                 print_func("جارفيس:", answer)
         else:
-            log_event(user_text, "unknown", False)
-            print_func("جارفيس:", "مش عارف الإجابة دي لسه — ضيفها في ملف knowledge.txt" if lang == "ar"
-                       else "I do not know that yet — add it to knowledge.txt")
+            # سؤال مفتوح مش في المعرفة — جرّب الموديل اللغوي (لو شغال).
+            # لو مش شغال، بنقول كده صراحة وبنرجّع للمعرفة المحفوظة.
+            llm = _get_llm()
+            llm_reply = None
+            if llm is not None and llm.is_available():
+                llm_reply = llm.ask(user_text, lang=lang)
+            if llm_reply:
+                log_event(user_text, "llm_answer", True)
+                print_func("جارفيس:", "(من الموديل اللغوي) " + llm_reply if lang == "ar"
+                           else "(From the language model) " + llm_reply)
+            else:
+                log_event(user_text, "unknown", False)
+                print_func("جارفيس:", "مش عارف الإجابة دي لسه — ضيفها في ملف knowledge.txt. (الموديل اللغوي مش شغال دلوقتي، بجاوب من المعرفة المحفوظة — شوف LLM-SETUP.md.)" if lang == "ar"
+                           else "I do not know that yet — add it to knowledge.txt. (The language model is not running right now, so I am answering from saved knowledge — see LLM-SETUP.md.)")
 
 
 if __name__ == "__main__":

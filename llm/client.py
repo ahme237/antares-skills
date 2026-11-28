@@ -1,0 +1,142 @@
+# llm/client.py — عميل Ollama المحلي بتاع جارفيس (مكتبة قياسية بس).
+# بصراحة:
+# - الموديل مش بتاعنا ولا اتدرّب هنا — ده موديل مفتوح جاهز (qwen2.5:3b
+#   افتراضيًا) بيشتغل على جهاز أحمد نفسه عبر Ollama، وبيتنزّل من
+#   أولّاما بأمر ollama pull (حوالي 2GB) — مش موجود في الريبو.
+# - لو Ollama مش شغال أو الموديل مش متنزّل، كل الدوال بترجّع None/False
+#   بهدوء — جارفيس بيقول كده صراحة وبيكمّل من المعرفة المحفوظة.
+#   عمره ما بيفبرك إجابة ويدّعي إنها من الموديل.
+# - مفيش أي بيانات بتتبعت لبرّه الجهاز: Ollama محلي على 127.0.0.1.
+
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+DEFAULT_URL = "http://127.0.0.1:11434"
+DEFAULT_MODEL = "qwen2.5:3b"
+
+SYSTEM_PROMPT_AR = (
+    "أنت جارفيس، مساعد أحمد، طالب تجارة في جامعة بني سويف بيتعلم برمجة "
+    "وأمن سيبراني. جاوب بالعربي المصري البسيط، وباختصار، ولو السؤال "
+    "بالإنجليزي جاوب بالإنجليزي. لو مش عارف قول مش عارف — متخترعش."
+)
+SYSTEM_PROMPT_EN = (
+    "You are Jarvis, Ahmed's assistant — a commerce student at Beni Suef "
+    "University learning programming and cyber security. Answer simply and "
+    "briefly, in the user's language. If you don't know, say so — don't invent."
+)
+SYSTEM_PROMPT_CODE = (
+    "You are a Python code generator. Reply with ONLY Python code in one "
+    "```python block, then a small pytest test in a second ```python block. "
+    "No explanations, no other text. The function must be complete and runnable."
+)
+
+_AVAILABILITY_CACHE_S = 30
+
+
+class LLMClient:
+    """عميل Ollama: /api/tags للفحص، /api/generate للسؤال."""
+
+    def __init__(self, base_url=None, model=None):
+        self.base_url = (base_url or os.environ.get("JARVIS_LLM_URL")
+                         or DEFAULT_URL).rstrip("/")
+        self.model = model or os.environ.get("JARVIS_LLM_MODEL") or DEFAULT_MODEL
+        self._available_cache = None
+        self._available_at = 0.0
+
+    # ---------- طبقة HTTP (مكتبة قياسية بس) ----------
+
+    def _request(self, method, path, payload=None, timeout=10):
+        """يرجّع (status, dict) أو None لو أي حاجة فشلت — عمره ما بيرمي استثناء."""
+        try:
+            data = json.dumps(payload).encode("utf-8") if payload is not None else None
+            req = urllib.request.Request(
+                self.base_url + path, data=data, method=method,
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001 - فشل الشبكة = الموديل مش متاح، مش خطأ قاتل
+            return None
+
+    # ---------- التوفر ----------
+
+    def is_available(self):
+        """True لو سيرفر Ollama بيرد — النتيجة بتتخزن 30 ثانية عشان
+        منضربش الشبكة على كل سؤال."""
+        now = time.monotonic()
+        if (self._available_cache is not None
+                and now - self._available_at < _AVAILABILITY_CACHE_S):
+            return self._available_cache
+        result = self._request("GET", "/api/tags", timeout=3)
+        self._available_cache = bool(result and result[0] == 200)
+        self._available_at = now
+        return self._available_cache
+
+    def model_available(self):
+        """True لو الموديل المطلوب متنزّل فعلًا في Ollama."""
+        result = self._request("GET", "/api/tags", timeout=5)
+        if not result or result[0] != 200:
+            return False
+        models = result[1].get("models") or []
+        return any((m.get("name") or "") == self.model for m in models)
+
+    def status_text(self, lang="ar"):
+        """سطر حالة صادق لعرضه على أحمد — بيقول الحقيقة مش تخمين."""
+        if not self.is_available():
+            return ("الموديل اللغوي مش شغال دلوقتي — Ollama مش بيرد على "
+                    f"{self.base_url}. بجاوب من المعرفة المحفوظة. "
+                    "لتشغيله شوف LLM-SETUP.md." if lang == "ar" else
+                    f"The language model is not running — Ollama is not responding on "
+                    f"{self.base_url}. Answering from saved knowledge. See LLM-SETUP.md.")
+        if not self.model_available():
+            return (f"Ollama شغال، بس الموديل {self.model} مش متنزّل — "
+                    f"نزّله بـ: ollama pull {self.model}" if lang == "ar" else
+                    f"Ollama is running, but the model {self.model} is not downloaded — "
+                    f"run: ollama pull {self.model}")
+        return (f"الموديل اللغوي شغال: {self.model} على {self.base_url} "
+                "(محلي، أوفلاين)." if lang == "ar" else
+                f"Language model is running: {self.model} on {self.base_url} (local, offline).")
+
+    # ---------- السؤال ----------
+
+    def ask(self, prompt, lang="ar", timeout=120):
+        """يسأل الموديل سؤال مفتوح. يرجّع نص الإجابة أو None لو فشل.
+        None معناها: جارفيس يقول إنه مش عارف — مش يفبرك إجابة."""
+        if not prompt or not str(prompt).strip():
+            return None
+        system = SYSTEM_PROMPT_AR if lang == "ar" else SYSTEM_PROMPT_EN
+        full_prompt = f"{system}\n\nUser: {prompt}\nJarvis:"
+        result = self._request("POST", "/api/generate",
+                               {"model": self.model, "prompt": full_prompt,
+                                "stream": False}, timeout=timeout)
+        if not result or result[0] != 200:
+            return None
+        answer = (result[1].get("response") or "").strip()
+        return answer or None
+
+    def ask_code(self, description, lang="ar", timeout=120):
+        """يولّد دالة بايثون من وصف. يرجّع (اسم، كود، اختبار) أو None.
+        الاسم بيتطلع من أول تعريف def في الكود — لو مفيش كود، None."""
+        result = self._request("POST", "/api/generate",
+                               {"model": self.model,
+                                "prompt": f"{SYSTEM_PROMPT_CODE}\n\nTask: {description}",
+                                "stream": False}, timeout=timeout)
+        if not result or result[0] != 200:
+            return None
+        text = (result[1].get("response") or "").strip()
+        blocks = re.findall(r"```(?:python)?\s*\n(.*?)```", text, re.DOTALL)
+        code = blocks[0].strip() if blocks else text
+        if "def " not in code:
+            return None
+        match = re.search(r"def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
+        name = match.group(1) if match else "generated_function"
+        test_code = ""
+        if len(blocks) > 1 and "def test" in blocks[1]:
+            test_code = blocks[1].strip()
+        else:
+            test_code = (f"def test_{name}():\n"
+                         f"    assert callable({name})\n")
+        return name, code, test_code
