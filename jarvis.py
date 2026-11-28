@@ -1024,7 +1024,7 @@ def handle_agent(text, lang, input_func, print_func):
                        else "No plan yet — first write: plan for ...")
             return True
         result = agent_run_team(_LAST_PLAN)
-        lines = [f"الفريق نفّذ الخطة: {_LAST_PLAN['goal']}"]
+        lines = [f"الفريق نفّذ الخطة: {_LAST_PLAN.get('subject') or _LAST_PLAN['goal']}"]
         for entry in result["log"]:
             lines.append(f"  [{entry['agent']}] {entry['step']}: {'تمام' if entry['ok'] else 'فيه مشكلة'}")
         if result["warnings"]:

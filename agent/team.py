@@ -149,6 +149,51 @@ def extract_subject(goal):
     return text
 
 
+def extract_product_name(goal):
+    """اسم قصير للمنتج/النشاط من نص المهمة — مش الجملة كلها.
+    'انا شغال في المقاولات في أبوظبي: تركيب انترلوك ...، عايز موقع
+    إلكتروني والمنافسين...' -> 'شركة مقاولات في أبوظبي'.
+    الاسم القصير هو اللي بيروح للحملة والإعلان وسطر الخطة —
+    الجملة الكاملة كانت بتتكرر حرفيًا في العناوين والرسايل."""
+    text = extract_subject(goal or "")
+    low = text.lower()
+    stripped = False
+    for prefix in _PRODUCT_PREFIXES:
+        if low.startswith(prefix):
+            text = text[len(prefix):].strip()
+            low = text.lower()
+            stripped = True
+            break
+    for marker in _REQUEST_MARKERS:
+        if marker in text:
+            text = text.split(marker, 1)[0].strip()
+            break
+    # "لمطعم" -> "مطعم" — بس لو اتشالت بادئة أمر قبلها، عشان
+    # منتج اسمه بيبدأ بـ "ل" أصلًا (زي "لبن") ميتقصّش.
+    if stripped:
+        if text.startswith("لـ"):
+            text = text[2:].strip()
+        elif text.startswith("ل") and len(text) > 2:
+            text = text[1:]
+    # نشاط خدمات بمكان -> اسم مختصر: "شركة مقاولات في أبوظبي".
+    try:
+        from marketing.seo import extract_location, extract_services
+        services = extract_services(text)
+        location, _areas = extract_location(text)
+        if services and location:
+            if "مقاولات" in text:
+                return f"شركة مقاولات في {location}"
+            return f"{services[0]} في {location}"
+    except Exception:  # noqa: BLE001 - من غير خدمات، كمّل للبديل
+        pass
+    # آخر حل: أول عبارة بس، بحد أقصى 60 حرف.
+    for sep in ("،", ":", " - "):
+        if sep in text:
+            text = text.split(sep, 1)[0].strip()
+            break
+    return text[:60].strip() if len(text) > 60 else text
+
+
 def review_result(result, goal):
     """المراجع: بيفحص النتيجة مقابل الهدف. يرجّع (ok, [مشاكل]).
     فاضي، أو مش بتتكلم عن الموضوع، أو فيها نمط ممنوع = مرفوضة."""
@@ -166,6 +211,27 @@ def review_result(result, goal):
     if words and not any(w in text for w in words):
         issues.append("النتيجة مش بتتكلم عن موضوع المهمة.")
     return (not issues), issues
+
+
+# بادئات أوامر/وصف بتتشال قبل استخراج اسم المنتج القصير.
+_PRODUCT_PREFIXES = (
+    "اعمل حملة تسويقية لـ", "اعمل حملة تسويقية ", "حملة تسويقية لـ",
+    "حملة تسويقية ", "اعمل حملة لـ", "اعمل حملة ", "حملة لـ", "حملة ",
+    "اعمل خطة تسويقية لـ", "خطة تسويقية لـ", "خطة تسويقية ",
+    "تسويقية لـ", "تسويقية ",
+    "خطط لـ", "خطط ل", "اكتب إعلان لـ", "اكتب اعلان لـ",
+    "إعلان لـ", "اعلان لـ", "اعمل موقع ", "اعمل موقع",
+    "أنا شغال في ", "انا شغال في ", "أنا بشتغل في ", "انا بشتغل في ",
+    "شغال في ", "بشتغل في ",
+)
+
+# علامات بداية الطلب الفعلي — اللي قبلها وصف النشاط، واللي بعدها
+# طلبات ("عايز موقع..."، "والمنافسين...") مش جزء من اسم المنتج.
+_REQUEST_MARKERS = (
+    "، عايز", " عايز", "، عاوز", " عاوز", "، أريد", " أريد",
+    "، اريد", " اريد", "، محتاج", " محتاج", "، والمنافسين",
+    " والمنافسين", "، وتكلفة", " وتكلفة", "، والكلمات", " والكلمات",
+)
 
 
 def _dedupe_lines(text):
@@ -201,20 +267,25 @@ class TeamRunner:
     def _run_step(self, step, plan, context):
         agent = step["agent"]
         goal = plan["goal"]
-        subject = extract_subject(goal)
+        subject = extract_product_name(goal)
         if agent == "researcher":
-            # مهمة موقع مقاولات في أبوظبي: الباحث بيجيب المنافسين
-            # الحقيقيين المعروفين — مش "مفيش إجابة جاهزة".
-            if plan.get("type") == "site":
-                try:
-                    from marketing.known_competitors import (
-                        is_abu_dhabi_contracting, known_competitors_summary)
-                    if is_abu_dhabi_contracting(goal):
-                        return self._log(agent, step["title"],
-                                         known_competitors_summary(), True)
-                except Exception:  # noqa: BLE001 - كمّل للبحث العادي
-                    pass
+            # مهمة مقاولات في أبوظبي — أي نوع خطة (تسويق/موقع/عام):
+            # الباحث بيجيب المنافسين الحقيقيين المعروفين من المعرفة،
+            # مش "مفيش إجابة جاهزة". (كان مربوط بنوع "site" بس،
+            # فمهمة تسويق زي مهمة أحمد كانت بتفشل.)
+            try:
+                from marketing.known_competitors import (
+                    is_abu_dhabi_contracting, known_competitors_summary)
+                if is_abu_dhabi_contracting(goal):
+                    return self._log(agent, step["title"],
+                                     known_competitors_summary(), True)
+            except Exception:  # noqa: BLE001 - كمّل للبحث العادي
+                pass
             answer = search_knowledge(goal, self.base_dir)
+            if not answer:
+                # جرّب بالاسم القصير — الجملة الكاملة نادرًا ما تطابق
+                # سؤال محفوظ، والاسم القصير بيطابق أكتر.
+                answer = search_knowledge(subject, self.base_dir)
             if answer:
                 return self._log(agent, step["title"], answer, True)
             # مفيش إجابة: فشل واضح مرة واحدة، مش سطر بيتكرر في النتيجة.
@@ -224,7 +295,8 @@ class TeamRunner:
         if agent == "coder":
             # مهمة موقع: المبرمج بيبني مسودة موقع حقيقية — صفحة لكل
             # خدمة مذكورة في الهدف — مش هيكل فاضي ولا "فيه مشكلة" بس.
-            if plan.get("type") == "site":
+            # نوع "site" أو خطة مركّبة معلّمة needs_site (تسويق + موقع).
+            if plan.get("type") == "site" or plan.get("needs_site"):
                 try:
                     import webdev
                     services, location = _site_services(goal)
@@ -352,11 +424,16 @@ class TeamRunner:
                         warnings.append("المراجعة لقت مشاكل وآخر خطوة منتجة فشلت أصلًا — مش هتتعاد، النتيجة بتتسلم بتحذير.")
                 continue
             entry = self._run_step(step, plan, context)
-            # المسودة من النتائج الناجحة بس — الفشل مبيتجمعش فيها.
-            if entry["ok"] and step["agent"] in ("marketer", "coder", "writer"):
-                draft = entry["result"]
-            elif entry["ok"] and step["agent"] == "researcher" and not draft:
-                draft = entry["result"]
+            # المسودة بتتجمع من كل النتائج الناجحة — المنافسين +
+            # الحملة + الموقع — مش آخر خطوة بس (كانت بتضيّع اللي
+            # قبلها، فالنتيجة النهائية كانت ملخص الموقع بس).
+            # الفشل مبيتجمعش فيها، والنتيجة المكررة (الكاتب بيجمع
+            # اللي قبله) مبتتضافش مرتين.
+            if entry["ok"] and step["agent"] in (
+                    "researcher", "marketer", "coder", "writer"):
+                result_text = entry["result"]
+                if result_text and result_text not in draft:
+                    draft = (draft + "\n\n" + result_text) if draft else result_text
         result = _dedupe_lines(draft) if draft else "مفيش نتيجة."
         reviewed = any(e["agent"] == "reviewer" for e in self.log)
         return {"plan": plan, "log": self.log, "result": result,
