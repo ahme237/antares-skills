@@ -52,7 +52,7 @@ def test_lecturer_knowledge_has_20_qa():
 
 def test_total_knowledge_includes_lecturer():
     pairs = jarvis.load_knowledge()
-    assert len(pairs) == 61, f"expected 61 total Q&As (16 base + 25 cyber + 20 lecturer), got {len(pairs)}"
+    assert len(pairs) == 81, f"expected 81 total Q&As (16 base + 25 cyber + 20 lecturer + 20 marketing), got {len(pairs)}"
 
 
 # ---------- جارفيس بيجاوب أسئلة المحاضر ----------

@@ -7,6 +7,11 @@
 # - فيه شبكة عصبية صغيرة (neural_net/) بتصنّف نية الأمر لما يتقال بصياغة مختلفة،
 #   وبيسجّل كل أمر في logs/learning_log.csv عشان إعادة التدريب (neural_net/retrain.py).
 #   الشبكة دي مصنّف نوايا بس — مش LLM ومش بتعدّل نفسها.
+# - مخه الحقيقي هو نظام وكلاء مبني من الصفر (agent/): مخطط بيقسّم المهمة
+#   لخطوات، وفريق وكلاء (باحث/مبرمج/كاتب/مسوّق/مراجع) بينفذها، ومراجع
+#   بيراجع النتيجة. ومعاه وكيل تسويق قوي (marketing/) من قواعد وتماثيل
+#   ومعرفة من knowledge/marketing/. الموديل اللغوي المحلي (llm/) إضافة
+#   اختيارية مطفية افتراضيًا — مش مخ جارفيس (شوف AGENT-BRAIN.md).
 # - الصوت والتسقيف (clap) في voice/ من v2: شغّل بـ python jarvis.py --voice.
 #   الكود جاهز ومختبَر على صوت اصطناعي، بس التجربة الحية بالمايك لازم
 #   تتم على جهاز أحمد نفسه (الـ VM هنا مفيهوش مايك) — شوف voice/test_mic.py.
@@ -15,6 +20,7 @@
 import csv
 import datetime
 import difflib
+import json
 import os
 import re
 import sys
@@ -53,6 +59,67 @@ except Exception:  # noqa: BLE001 - لو مجلد coder فيه مشكلة، جا
     coder_scan_file = None
 
 try:
+    from agent.planner import format_plan as agent_format_plan
+    from agent.planner import plan_summary as agent_plan_summary
+    from agent.planner import plan_task as agent_plan_task
+    from agent.router import decide as agent_decide
+    from agent.router import route as agent_route
+    from agent.team import run_team as agent_run_team
+except Exception:  # noqa: BLE001 - لو مجلد agent فيه مشكلة، جارفيس يكمل من غير مخ الوكلاء
+    agent_plan_task = None
+    agent_format_plan = None
+    agent_plan_summary = None
+    agent_route = None
+    agent_decide = None
+    agent_run_team = None
+
+try:
+    from marketing.budget import format_budget as marketing_format_budget
+    from marketing.budget import plan_budget as marketing_plan_budget
+    from marketing.campaign import campaign_summary as marketing_campaign_summary
+    from marketing.campaign import format_campaign as marketing_format_campaign
+    from marketing.campaign import plan_campaign as marketing_plan_campaign
+    from marketing.competitors import analyze_competitor as marketing_analyze_competitor
+    from marketing.competitors import format_analysis as marketing_format_analysis
+    from marketing.copy import format_ad as marketing_format_ad
+    from marketing.copy import generate_ad as marketing_generate_ad
+    from marketing.copy import resolve_style as marketing_resolve_style
+    from marketing.email import format_email as marketing_format_email
+    from marketing.email import marketing_email as marketing_marketing_email
+    from marketing.seo import format_seo as marketing_format_seo
+    from marketing.seo import seo_keywords as marketing_seo_keywords
+    from marketing.social import format_post as marketing_format_post
+    from marketing.social import resolve_platform as marketing_resolve_platform
+    from marketing.social import social_post as marketing_social_post
+except Exception:  # noqa: BLE001 - لو مجلد marketing فيه مشكلة، جارفيس يكمل من غير تسويق
+    marketing_plan_campaign = None
+    marketing_format_campaign = None
+    marketing_campaign_summary = None
+    marketing_generate_ad = None
+    marketing_format_ad = None
+    marketing_resolve_style = None
+    marketing_social_post = None
+    marketing_format_post = None
+    marketing_resolve_platform = None
+    marketing_seo_keywords = None
+    marketing_format_seo = None
+    marketing_marketing_email = None
+    marketing_format_email = None
+    marketing_analyze_competitor = None
+    marketing_format_analysis = None
+    marketing_plan_budget = None
+    marketing_format_budget = None
+
+try:
+    from mcp.client import MCPClient, MCPError
+    from mcp.registry import ToolRegistry, load_servers_config
+except Exception:  # noqa: BLE001 - لو مجلد mcp فيه مشكلة، جارفيس يكمل من غير MCP
+    MCPClient = None
+    MCPError = Exception
+    ToolRegistry = None
+    load_servers_config = None
+
+try:
     from llm.client import LLMClient
 except Exception:  # noqa: BLE001 - لو مجلد llm فيه مشكلة، جارفيس يكمل من غير موديل لغوي
     LLMClient = None
@@ -85,14 +152,26 @@ MEMORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory.j
 
 
 def _get_llm():
-    """عميل Ollama الوحيد — بيتعمل مرة واحدة. None لو مجلد llm مش موجود."""
+    """عميل Ollama الوحيد — بيتعمل مرة واحدة. None لو مجلد llm مش موجود.
+    الموديل اللغوي إضافة اختيارية ومطفية افتراضيًا (شوف AGENT-BRAIN.md):
+    مخ جارفيس هو نظام الوكلاء المبني من الصفر، مش الـ LLM.
+    التفعيل الصريح بس: JARVIS_LLM_ENABLED=1. لو اتضبط قبل كده (مثلًا
+    في اختبار بيحط _LLM يدويًا)، بنرجّعه زي ما هو."""
     global _LLM
-    if _LLM is None and LLMClient is not None:
-        try:
-            _LLM = LLMClient()
-        except Exception:  # noqa: BLE001 - العميل مش لازم يوقّع البرنامج
-            _LLM = False
+    if _LLM is None:
+        if os.environ.get("JARVIS_LLM_ENABLED") != "1":
+            return None
+        if LLMClient is not None:
+            try:
+                _LLM = LLMClient()
+            except Exception:  # noqa: BLE001 - العميل مش لازم يوقّع البرنامج
+                _LLM = False
     return _LLM or None
+
+
+def _llm_enabled():
+    """True لو الموديل اللغوي الاختياري متفعل صراحة (أو محطوط يدويًا)."""
+    return _LLM is not None or os.environ.get("JARVIS_LLM_ENABLED") == "1"
 
 
 def _get_memory():
@@ -138,7 +217,14 @@ HELP_TEXT_AR = (
     "• افحص أمان demo/sample.py — فحص أمني دفاعي للكود (من غير كود هجومي)\n"
     "• اوصف الصورة media/sample.png — يوصف صورة بالعربي (أبعاد + ألوان + نص لو OCR مثبّت)\n"
     "• لخّص الفيديو media/sample.mp4 — يلخّص فيديو قصير (لحد 30 ثانية)\n"
-    "• حالة الموديل — يقولك الموديل اللغوي (Ollama) شغال ولا لأ\n"
+    "• خطط لـ <مهمة> — المخطط بيقسّم المهمة لخطوات وفريق وكلاء — نفّذ الخطة بتنفذها\n"
+    "• قرر بنفسك لـ <مهمة> — جارفيس يقرر بنفسه: إجابة سريعة ولا وكيل واحد ولا فريق كامل، ويسألك عن الناقص\n"
+    "• اعمل حملة لـ <منتج> / اكتب إعلان لـ <منتج> / بوست فيسبوك عن <موضوع> / كلمات SEO لـ <موضوع> / ايميل تسويقي لـ <منتج>\n"
+    "• حلّل منافس: <نص> — تحليل منافس من نص عام لصقته أنت (من غير زحف)\n"
+    "• خطط منافسة لـ <منتج/موقع> — منافسين -> كلمات -> ميزانية صغيرة -> إعادة استثمار الأرباح\n"
+    "• أدوات MCP — يعرض سيرفرات MCP المتصلة وأدواتها (فعّل سيرفراتك في mcp/servers.json)\n"
+    "• شغّل أداة MCP <اسم> {\"وسائط\"} — يشغّل أداة MCP — الخطيرة لازم (نعم)\n"
+    "• حالة الموديل — يقولك الموديل اللغوي الاختياري (Ollama) شغال ولا مطفي افتراضيًا\n"
     "• افتكر ... — يحفظ حاجة عنك (مشروع/تفضيل/قرار) — عمره ما بيحفظ باسورد\n"
     "• إيه اللي فاكره عني؟ — يعرض كل اللي فاكره — انسى ... بيمسح\n"
     "• قف — يوقف أي تنفيذ وينام تاني\n"
@@ -160,7 +246,14 @@ HELP_TEXT_EN = (
     "• security scan demo/sample.py — defensive security scan of code (no exploit code)\n"
     "• describe image media/sample.png — describe an image in Arabic (size + colors + text if OCR installed)\n"
     "• summarize video media/sample.mp4 — summarize a short video (up to 30 seconds)\n"
-    "• model status — is the local language model (Ollama) running?\n"
+    "• plan for <task> — the planner splits the task into steps and a team — execute the plan runs it\n"
+    "• decide yourself for <task> — Jarvis decides: quick answer, one agent, or full team, and asks what's missing\n"
+    "• campaign for <product> / write an ad for <product> / facebook post about <topic> / seo keywords for <topic> / marketing email for <product>\n"
+    "• analyze competitor: <text> — competitor analysis from public text you paste (no scraping)\n"
+    "• competition plan for <product/site> — competitors -> keywords -> small budget -> reinvest profits\n"
+    "• mcp tools — list connected MCP servers and their tools (enable your servers in mcp/servers.json)\n"
+    "• run mcp tool <name> {\"args\"} — run an MCP tool — dangerous ones need (yes)\n"
+    "• model status — is the optional local language model (Ollama) running or off by default?\n"
     "• remember ... — save something about you (never a password)\n"
     "• what do you remember — show everything I remember — forget ... removes it\n"
     "• stop — stop everything and sleep again\n"
@@ -266,6 +359,20 @@ def load_knowledge(path="knowledge.txt"):
     pairs = _load_qa_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), path))
     pairs.extend(load_cyber_knowledge())
     pairs.extend(load_lecturer_knowledge())
+    pairs.extend(load_marketing_knowledge())
+    return pairs
+
+
+def load_marketing_knowledge():
+    """أسئلة حزمة المعرفة التسويقية من knowledge/marketing/*.md —
+    أساسيات + قنوات رقمية + كتابة إعلانات + دراسات حالة عملية."""
+    pairs = []
+    mkt_dir = os.path.join(BASE_DIR, "knowledge", "marketing")
+    if not os.path.isdir(mkt_dir):
+        return pairs
+    for name in sorted(os.listdir(mkt_dir)):
+        if name.endswith(".md"):
+            pairs.extend(_load_qa_file(os.path.join(mkt_dir, name)))
     return pairs
 
 
@@ -304,6 +411,16 @@ LECTURER_ANSWERS_PHRASES = ("وريني الإجابات", "وريني اجاب�
 
 # آخر اختبار اتعرض: قايمة (سؤال، جواب) — الإجابات بتظهر بأمر "وريني الإجابات".
 _LAST_QUIZ = []
+
+# آخر خطة اتعرضت (من "خطط لـ ...") — "نفّذ الخطة" بتنفذها بالفريق.
+_LAST_PLAN = None
+# MCP: إعدادات السيرفرات + عملاء متصلين + سجل الأدوات (بيتعملوا بتأجيل).
+MCP_CONFIG_PATH = os.path.join(BASE_DIR, "mcp", "servers.json")
+_MCP_CLIENTS = {}
+_MCP_REGISTRY = None
+# قرار معلّق من "قرر بنفسك": {"task", "questions": [(key, q)], "answers": {}}
+# إجابات أحمد اللي جاية بتتجمع فيه لحد ما الأسئلة تخلص.
+_PENDING_DECISION = None
 
 
 def load_lecturer_knowledge():
@@ -808,6 +925,351 @@ def handle_media(text, lang, input_func, print_func):
     return True
 
 
+# ---------- مخ الوكلاء + التسويق (agent/ + marketing/) ----------
+# مخ جارفيس المبني من الصفر: مخطط -> فريق وكلاء -> مراجع. التسويق
+# قواعد وتماثيل + معرفة من knowledge/marketing/. مفيش أي LLM هنا —
+# الموديل اللغوي إضافة اختيارية مطفية افتراضيًا (شوف AGENT-BRAIN.md).
+
+_AGENT_AVAILABLE = agent_plan_task is not None
+_MARKETING_AVAILABLE = marketing_plan_campaign is not None
+
+_PLAN_TRIGGERS = ("خطط لـ", "خطط ل", "اعمل خطة لـ", "plan for", "plan ")
+_EXECUTE_TRIGGERS = ("نفّذ الخطة", "نفذ الخطة", "نفذ", "execute the plan", "run the plan")
+_DECIDE_TRIGGERS = ("قرر بنفسك", "قرر بنفسك لـ", "قرر بنفسك ل", "decide yourself", "decide for me")
+
+
+def _subject_after(text, triggers):
+    """يطلع الموضوع بعد عبارة الأمر (مثلًا: 'اعمل حملة لـ مطعم' -> 'مطعم')."""
+    t = (text or "").strip()
+    low = t.lower()
+    for trigger in triggers:
+        if low.startswith(trigger):
+            rest = t[len(trigger):].strip().strip("؟?!.،")
+            return rest or None
+    return None
+
+
+def handle_agent(text, lang, input_func, print_func):
+    """أوامر مخ الوكلاء: 'خطط لـ ...' / 'نفّذ الخطة' / 'قرر بنفسك'.
+    يرجّع True لو اتعامل مع الأمر."""
+    global _LAST_PLAN, _PENDING_DECISION
+    if not _AGENT_AVAILABLE:
+        return False
+    low = text.strip().lower()
+
+    # --- قرر بنفسك: اطبع القرار + الأسئلة، واستنى إجابات أحمد ---
+    if any(t in low for t in _DECIDE_TRIGGERS) or low in ("قرر بنفسك", "decide yourself"):
+        task = _subject_after(text, ("قرر بنفسك لـ", "قرر بنفسك ل", "decide yourself for", "decide yourself"))
+        if not task:
+            if _LAST_PLAN:
+                task = _LAST_PLAN["goal"]
+            else:
+                print_func("جارفيس:", "أقرر بنفسي في إيه؟ اكتب مثلًا: قرر بنفسك لـ حملة تسويقية لمطعم" if lang == "ar"
+                           else "Decide about what? Example: decide yourself for a marketing campaign for a restaurant")
+                return True
+        decision = agent_decide(task, lang)
+        lines = [f"قراري في: {task}",
+                 f"الوضع: {decision['mode']} — {decision['reason']}"]
+        if decision["agent"] != "unknown":
+            lines.append(f"الوكيل: {decision['agent']}")
+        if decision["questions"]:
+            lines.append("عشان أشتغل صح، محتاج إجابات — بدل ما أخمن:")
+            for _key, q in decision["questions"]:
+                lines.append(f"  • {q}")
+            lines.append("جاوب على الأسئلة واحدة واحدة، وبعدين اكتب: نفّذ الخطة")
+            _PENDING_DECISION = {"task": task, "questions": list(decision["questions"]), "answers": {}}
+        else:
+            lines.append("مفيش معلومات ناقصة — اكتب: نفّذ الخطة")
+            _PENDING_DECISION = None
+        _LAST_PLAN = agent_plan_task(task, lang)
+        print_func("جارفيس:", "\n".join(lines))
+        log_event(text, "agent_decide", True)
+        return True
+
+    # --- خطط لـ <مهمة>: اعرض الخطة واستنى موافقة ---
+    if any(text.startswith(t) for t in _PLAN_TRIGGERS) or low.startswith("plan "):
+        goal = _subject_after(text, _PLAN_TRIGGERS)
+        if not goal:
+            print_func("جارفيس:", "أخطط لإيه؟ اكتب مثلًا: خطط لـ حملة تسويقية لمطعم" if lang == "ar"
+                       else "Plan what? Example: plan for a marketing campaign for a restaurant")
+            return True
+        _LAST_PLAN = agent_plan_task(goal, lang)
+        print_func("جارفيس:", agent_plan_summary(_LAST_PLAN, lang))
+        print_func(agent_format_plan(_LAST_PLAN, lang))
+        log_event(text, "agent_plan", True)
+        return True
+
+    # --- نفّذ الخطة: الفريق كله بينفذ آخر خطة ---
+    if low in _EXECUTE_TRIGGERS or any(t in low for t in _EXECUTE_TRIGGERS):
+        if not _LAST_PLAN:
+            print_func("جارفيس:", "مفيش خطة — اكتب الأول: خطط لـ ..." if lang == "ar"
+                       else "No plan yet — first write: plan for ...")
+            return True
+        result = agent_run_team(_LAST_PLAN)
+        lines = [f"الفريق نفّذ الخطة: {_LAST_PLAN['goal']}"]
+        for entry in result["log"]:
+            lines.append(f"  [{entry['agent']}] {entry['step']}: {'تمام' if entry['ok'] else 'فيه مشكلة'}")
+        if result["warnings"]:
+            lines.append("تحذيرات: " + " ".join(result["warnings"]))
+        print_func("جارفيس:", "\n".join(lines))
+        print_func(result["result"])
+        log_event(text, "agent_execute", True)
+        return True
+    return False
+
+
+def _marketing_reply(print_func, summary, details=None):
+    """رد التسويق: الملخص بيتقال (صوت) وبيتطبع، والتفاصيل بتتطبع بس."""
+    print_func("جارفيس:", summary)
+    if details:
+        print_func(details)
+
+
+def handle_marketing(text, lang, input_func, print_func):
+    """أوامر التسويق. يرجّع True لو اتعامل مع الأمر."""
+    if not _MARKETING_AVAILABLE:
+        return False
+    low = text.strip().lower()
+
+    # --- اعمل حملة لـ <منتج> ---
+    if ("اعمل حملة" in text or "حملة تسويقية" in text or "حملة لـ" in text
+            or "campaign for" in low or "make a campaign" in low):
+        product = _subject_after(text, ("اعمل حملة تسويقية لـ", "اعمل حملة لـ", "اعمل حملة",
+                                        "حملة تسويقية لـ", "حملة لـ", "campaign for", "make a campaign for"))
+        if not product:
+            _marketing_reply(print_func,
+                             "أعمل حملة لإيه؟ اكتب مثلًا: اعمل حملة لـ مطعم" if lang == "ar"
+                             else "Campaign for what? Example: campaign for a restaurant")
+            return True
+        plan = marketing_plan_campaign(product)
+        _marketing_reply(print_func, marketing_campaign_summary(plan, lang),
+                         marketing_format_campaign(plan, lang))
+        log_event(text, "marketing_campaign", True)
+        return True
+
+    # --- اكتب إعلان لـ <منتج> ---
+    if ("اكتب إعلان" in text or "اكتب اعلان" in text or "إعلان لـ" in text
+            or "write an ad" in low or "write ad" in low):
+        product = _subject_after(text, ("اكتب إعلان لـ", "اكتب اعلان لـ", "إعلان لـ", "اعلان لـ",
+                                        "write an ad for", "write ad for"))
+        if not product:
+            _marketing_reply(print_func,
+                             "أكتب إعلان لإيه؟ اكتب مثلًا: اكتب إعلان لـ مطعم" if lang == "ar"
+                             else "Ad for what? Example: write an ad for a restaurant")
+            return True
+        style = marketing_resolve_style(text)
+        ad = marketing_generate_ad(product, style)
+        _marketing_reply(print_func, f"إعلان: {product} (أسلوب: {style})",
+                         marketing_format_ad(ad, lang))
+        log_event(text, "marketing_ad", True)
+        return True
+
+    # --- بوست <منصة> عن <موضوع> ---
+    if ("بوست" in text or "social post" in low or "facebook post" in low
+            or "instagram post" in low or "tiktok post" in low):
+        topic = _subject_after(text, ("بوست فيسبوك عن", "بوست انستجرام عن", "بوست تيك توك عن",
+                                      "بوست واتساب عن", "بوست عن",
+                                      "facebook post about", "instagram post about",
+                                      "tiktok post about", "social post about"))
+        if not topic:
+            _marketing_reply(print_func,
+                             "أكتب بوست عن إيه؟ اكتب مثلًا: بوست فيسبوك عن مطعم" if lang == "ar"
+                             else "Post about what? Example: facebook post about a restaurant")
+            return True
+        platform = marketing_resolve_platform(text)
+        post = marketing_social_post(topic, platform)
+        _marketing_reply(print_func, f"بوست {post['label']} عن {topic}",
+                         marketing_format_post(post, lang))
+        log_event(text, "marketing_social", True)
+        return True
+
+    # --- كلمات SEO لـ <موضوع> ---
+    if ("seo" in low or "سيو" in text or "كلمات بحث" in text):
+        topic = _subject_after(text, ("كلمات seo لـ", "كلمات سيو لـ", "كلمات بحث لـ",
+                                      "seo لـ", "seo keywords for", "seo for"))
+        if not topic:
+            _marketing_reply(print_func,
+                             "كلمات SEO لإيه؟ اكتب مثلًا: كلمات SEO لـ مطعم" if lang == "ar"
+                             else "SEO keywords for what? Example: seo keywords for a restaurant")
+            return True
+        result = marketing_seo_keywords(topic)
+        _marketing_reply(print_func, f"كلمات SEO لـ {topic}: {', '.join(result['keywords'][:5])}",
+                         marketing_format_seo(result, lang))
+        log_event(text, "marketing_seo", True)
+        return True
+
+    # --- ايميل تسويقي لـ <منتج> ---
+    if ("ايميل تسويقي" in text or "إيميل تسويقي" in text or "marketing email" in low
+            or "ايميل لـ" in text):
+        product = _subject_after(text, ("ايميل تسويقي لـ", "إيميل تسويقي لـ", "ايميل لـ",
+                                        "marketing email for", "email for"))
+        if not product:
+            _marketing_reply(print_func,
+                             "إيميل تسويقي لإيه؟ اكتب مثلًا: ايميل تسويقي لـ مطعم" if lang == "ar"
+                             else "Marketing email for what? Example: marketing email for a restaurant")
+            return True
+        email = marketing_marketing_email(product)
+        _marketing_reply(print_func, f"إيميل تسويقي: {product}",
+                         marketing_format_email(email, lang))
+        log_event(text, "marketing_email", True)
+        return True
+
+    # --- حلّل منافس: <نص> ---
+    if ("حلّل منافس" in text or "حلل منافس" in text or "تحليل منافس" in text
+            or "analyze competitor" in low):
+        pasted = _subject_after(text, ("حلّل منافس:", "حلل منافس:", "تحليل منافس:",
+                                       "حلّل منافس", "حلل منافس", "analyze competitor:"))
+        if not pasted:
+            _marketing_reply(print_func,
+                             "حلّل منافس إيه؟ الصق نص صفحة المنافس العامة بعد الأمر، مثلًا: حلّل منافس: خصم 30% وتوصيل مجاني..." if lang == "ar"
+                             else "Analyze which competitor? Paste their public page text after the command.")
+            return True
+        analysis = marketing_analyze_competitor(pasted)
+        _marketing_reply(print_func, f"تحليل المنافس: {analysis['positioning']}",
+                         marketing_format_analysis({"competitors": [analysis],
+                                                    "shared_keywords": [], "shared_gaps": []}, lang))
+        log_event(text, "marketing_competitor", True)
+        return True
+
+    # --- خطط منافسة لـ <منتج/موقع>: منافسين -> كلمات -> ميزانية صغيرة -> إعادة استثمار ---
+    if ("خطط منافسة" in text or "خطة منافسة" in text or "competition plan" in low):
+        product = _subject_after(text, ("خطط منافسة لـ", "خطط منافسة ل", "خطة منافسة لـ",
+                                        "competition plan for"))
+        if not product:
+            _marketing_reply(print_func,
+                             "أخطط منافسة لإيه؟ اكتب مثلًا: خطط منافسة لـ موقع مول في أبوظبي" if lang == "ar"
+                             else "Competition plan for what? Example: competition plan for a mall website in Abu Dhabi")
+            return True
+        seo = marketing_seo_keywords(product)
+        keywords = seo["keywords"][:6]
+        budget = marketing_plan_budget(product, keywords=keywords,
+                                       monthly_profit=0, reinvest_pct=100)
+        details = (f"1) الكلمات اللي هتنافس عليها: {', '.join(keywords)}\n"
+                   f"2) ابدأ بميزانية صغيرة وقيس — والصق نص صفحة منافس بأمر 'حلّل منافس:' عشان تحليل أدق.\n"
+                   + marketing_format_budget(budget, lang))
+        _marketing_reply(print_func,
+                         f"خطة منافسة لـ {product}: ابدأ بـ {budget['starting_budget']} جنيه، وأعد استثمار {budget['reinvest_pct']}% من الأرباح.",
+                         details)
+        log_event(text, "marketing_competition", True)
+        return True
+    return False
+
+
+# ---------- MCP — أي أداة خارجية (mcp/) ----------
+# عميل JSON-RPC بمكتبة قياسية بس. السيرفرات من mcp/servers.json —
+# فعّل اللي تثق فيه بس (السيرفرات بتشتغل بصلاحياتك). الأدوات الخطيرة
+# (مسح/كتابة/تنفيذ) لازم "نعم" صريحة زي كل حاجة في جارفيس.
+
+_MCP_AVAILABLE = MCPClient is not None
+
+
+def _mcp_connect_all():
+    """يتصل بكل سيرفرات MCP المفعّلة في servers.json ويسجّل أدواتها.
+    بيرجّع (registry, failures) — السيرفر الميت بيتخطى بهدوء وبيتقال."""
+    global _MCP_REGISTRY
+    if _MCP_REGISTRY is None and ToolRegistry is not None:
+        _MCP_REGISTRY = ToolRegistry()
+    failures = []
+    if not _MCP_AVAILABLE:
+        return _MCP_REGISTRY, ["MCP مش متاح في النسخة دي."]
+    for entry in load_servers_config(MCP_CONFIG_PATH):
+        name = entry.get("name", "mcp-server")
+        if name in _MCP_CLIENTS and _MCP_CLIENTS[name].running:
+            continue
+        try:
+            client = MCPClient(command=entry["command"], args=entry.get("args") or [],
+                               name=name)
+            client.start()
+            _MCP_CLIENTS[name] = client
+            _MCP_REGISTRY.discover(client, name)
+        except MCPError as e:
+            failures.append(f"سيرفر '{name}' فشل: {e}")
+        except Exception as e:  # noqa: BLE001 - سيرفر ميت مش لازم يوقّع جارفيس
+            failures.append(f"سيرفر '{name}' فشل: {e}")
+    return _MCP_REGISTRY, failures
+
+
+def handle_mcp(text, lang, input_func, print_func):
+    """أوامر MCP: 'أدوات MCP' (عرض السيرفرات والأدوات) و
+    'شغّل أداة MCP <اسم> {وسائط JSON}'. يرجّع True لو اتعامل مع الأمر."""
+    if not _MCP_AVAILABLE:
+        return False
+    low = text.strip().lower()
+
+    if low in ("أدوات mcp", "ادوات mcp", "mcp tools", "أدوات الـ mcp",
+               "mcp servers", "سيرفرات mcp"):
+        registry, failures = _mcp_connect_all()
+        lines = []
+        if _MCP_CLIENTS:
+            lines.append("سيرفرات MCP المتصلة: " + ", ".join(sorted(_MCP_CLIENTS)))
+        else:
+            lines.append("مفيش سيرفرات MCP متصلة.")
+        tools = registry.list_tools() if registry else []
+        if tools:
+            lines.append("الأدوات:")
+            for t in tools:
+                mark = " ⚠️ خطيرة — لازم (نعم)" if t["dangerous"] else ""
+                lines.append(f"  • {t['name']} ({t['server']}) — {t['description']}{mark}")
+        else:
+            lines.append("مفيش أدوات — فعّل سيرفر في mcp/servers.json (enabled: true).")
+        for f in failures:
+            lines.append(f"ملحوظة: {f}")
+        print_func("جارفيس:", "\n".join(lines))
+        log_event(text, "mcp_tools", True)
+        return True
+
+    if ("شغّل أداة mcp" in low or "شغل أداة mcp" in low
+            or "run mcp tool" in low):
+        rest = _subject_after(text, ("شغّل أداة mcp", "شغل أداة mcp", "run mcp tool"))
+        if not rest:
+            print_func("جارفيس:", "شغّل أداة إيه؟ اكتب مثلًا: شغّل أداة MCP read_file {\"path\": \"README.md\"}" if lang == "ar"
+                       else "Run which MCP tool? Example: run mcp tool read_file {\"path\": \"README.md\"}")
+            return True
+        parts = rest.split(None, 1)
+        tool_name = parts[0].strip()
+        arguments = {}
+        if len(parts) > 1:
+            try:
+                arguments = json.loads(parts[1])
+                if not isinstance(arguments, dict):
+                    arguments = {}
+            except Exception:  # noqa: BLE001 - وسائط مش JSON = مفيش وسائط
+                arguments = {}
+        registry, failures = _mcp_connect_all()
+        if tool_name not in (registry.tools if registry else {}):
+            print_func("جارفيس:", f"الأداة '{tool_name}' مش معروفة — اكتب: أدوات MCP عشان تشوف الأدوات المتاحة." if lang == "ar"
+                       else f"Tool '{tool_name}' is unknown — type: mcp tools to see available tools.")
+            log_event(text, "mcp_call", False)
+            return True
+        if registry.is_dangerous(tool_name):
+            try:
+                answer = input_func(f"جارفيس: الأداة '{tool_name}' خطيرة (بتغيّر حاجة أو بتنفذ كود) — متأكد؟ اكتب (نعم) عشان تنفذها، أو أي حاجة تانية للإلغاء: ").strip().lower()
+            except (EOFError, StopIteration):
+                answer = ""
+            if answer not in ("نعم", "yes", "y"):
+                print_func("جارفيس:", "ألغيت — الأداة متنفذتش." if lang == "ar"
+                           else "Cancelled — the tool was not executed.")
+                log_event(text, "mcp_call", False)
+                return True
+        server = registry.server_for(tool_name)
+        client = _MCP_CLIENTS.get(server)
+        if client is None or not client.running:
+            print_func("جارفيس:", f"سيرفر '{server}' مش شغال دلوقتي." if lang == "ar"
+                       else f"Server '{server}' is not running right now.")
+            log_event(text, "mcp_call", False)
+            return True
+        result = client.call_tool(tool_name, arguments)
+        if result is None:
+            print_func("جارفيس:", f"الأداة '{tool_name}' مردّتش — السيرفر ممكن يكون مات." if lang == "ar"
+                       else f"Tool '{tool_name}' did not respond — the server may have died.")
+            log_event(text, "mcp_call", False)
+            return True
+        print_func("جارفيس:", result[:2000])
+        log_event(text, "mcp_call", True)
+        return True
+    return False
+
+
 def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done=False):
     """voice_greeting_done: في وضع الصوت، VoiceSession.run() قالت تحية
     الصحيان خلاص — فأول صحيان جوّه main مبيقولهاش تاني (منع التكرار)."""
@@ -876,6 +1338,40 @@ def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done
         if low in ("مساعدة", "help", "المساعدة", "الأوامر"):
             print_func("جارفيس:", HELP_TEXT_AR if lang == "ar" else HELP_TEXT_EN)
             continue
+        # إجابات على أسئلة "قرر بنفسك" المعلقة — بتتجمع لحد ما تخلص.
+        global _PENDING_DECISION
+        if _PENDING_DECISION:
+            remaining = [q for q in _PENDING_DECISION["questions"]
+                         if q[0] not in _PENDING_DECISION["answers"]]
+            if remaining and not any(t in low for t in ("خطط", "نفذ", "نفّذ", "قرر",
+                                                        "مساعدة", "help", "اخرج", "exit",
+                                                        "قف", "stop")):
+                key, _q = remaining[0]
+                _PENDING_DECISION["answers"][key] = user_text
+                log_event(user_text, "agent_decide_answer", True)
+                rest = [q for q in _PENDING_DECISION["questions"]
+                        if q[0] not in _PENDING_DECISION["answers"]]
+                if rest:
+                    print_func("جارفيس:", f"تمام، سجّلت: {user_text}\nالسؤال اللي بعده: {rest[0][1]}")
+                else:
+                    print_func("جارفيس:", "تمام، كملت كل المعلومات — اكتب: نفّذ الخطة")
+                    _PENDING_DECISION = None
+                continue
+        # مخ الوكلاء — "خطط لـ ..." / "نفّذ الخطة" / "قرر بنفسك" (قبل الكود).
+        if handle_agent(user_text, lang, input_func, print_func):
+            if _sleep_if_stop_requested():
+                awake = False
+            continue
+        # التسويق — قبل الكود عشان "اكتب إعلان" مش "اكتب دالة".
+        if handle_marketing(user_text, lang, input_func, print_func):
+            if _sleep_if_stop_requested():
+                awake = False
+            continue
+        # MCP — أدوات خارجية (قبل الكود؛ الأدوات الخطيرة لازم "نعم").
+        if handle_mcp(user_text, lang, input_func, print_func):
+            if _sleep_if_stop_requested():
+                awake = False
+            continue
         # مساعد المبرمج — قبل وضع المحاضر عشان "اشرح الكود" بتبدأ بـ "اشرح"
         # زي أمر المحاضر، فلازم الكود يتفحص الأول.
         if handle_coder(user_text, lang, input_func, print_func):
@@ -913,14 +1409,19 @@ def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done
             print_func("جارفيس:", lecturer_quiz_answers_text())
             continue
         # حالة الموديل اللغوي — بيقول الحقيقة: شغال ولا مش شغال (من غير تخمين).
+        # الموديل إضافة اختيارية مطفية افتراضيًا: مخ جارفيس هو نظام
+        # الوكلاء المبني من الصفر (شوف AGENT-BRAIN.md) — مش الـ LLM.
         if low in ("حالة الموديل", "حالة النموذج", "model status", "llm status",
                    "الموديل شغال؟", "النموذج شغال؟", "حالة الـ llm"):
             llm = _get_llm()
-            if llm is None:
+            if llm is not None:
+                print_func("جارفيس:", llm.status_text(lang))
+            elif LLMClient is None:
                 print_func("جارفيس:", "الموديل اللغوي مش مثبّت في النسخة دي — شوف LLM-SETUP.md." if lang == "ar"
                            else "The language model is not installed in this build — see LLM-SETUP.md.")
             else:
-                print_func("جارفيس:", llm.status_text(lang))
+                print_func("جارفيس:", "الموديل اللغوي مطفي افتراضيًا — مخ جارفيس هو نظام الوكلاء المبني من الصفر (شوف AGENT-BRAIN.md). لتفعيل الموديل الاختياري: JARVIS_LLM_ENABLED=1 — شوف LLM-SETUP.md." if lang == "ar"
+                           else "The language model is off by default — Jarvis's brain is its own from-scratch agent system (see AGENT-BRAIN.md). To enable the optional model: JARVIS_LLM_ENABLED=1 — see LLM-SETUP.md.")
             continue
         # الذاكرة الدائمة — "افتكر ..." / "إيه اللي فاكره عني؟" / "انسى ..."
         # (الباسوردات بتترفض في memory.py نفسه — من غير ما تتخزن.)
@@ -1001,8 +1502,9 @@ def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done
             else:
                 print_func("جارفيس:", answer)
         else:
-            # سؤال مفتوح مش في المعرفة — جرّب الموديل اللغوي (لو شغال).
-            # لو مش شغال، بنقول كده صراحة وبنرجّع للمعرفة المحفوظة.
+            # سؤال مفتوح مش في المعرفة — جرّب الموديل اللغوي الاختياري
+            # (لو متفعل وشغال). لو مطفي افتراضيًا، بنقول كده صراحة —
+            # مخ جارفيس هو نظام الوكلاء، مش الـ LLM.
             llm = _get_llm()
             llm_reply = None
             if llm is not None and llm.is_available():
@@ -1013,8 +1515,13 @@ def main(input_func=input, print_func=print, show_hud=False, voice_greeting_done
                            else "(From the language model) " + llm_reply)
             else:
                 log_event(user_text, "unknown", False)
-                print_func("جارفيس:", "مش عارف الإجابة دي لسه — ضيفها في ملف knowledge.txt. (الموديل اللغوي مش شغال دلوقتي، بجاوب من المعرفة المحفوظة — شوف LLM-SETUP.md.)" if lang == "ar"
-                           else "I do not know that yet — add it to knowledge.txt. (The language model is not running right now, so I am answering from saved knowledge — see LLM-SETUP.md.)")
+                if _LLM is not None:
+                    # الـ LLM كان متفعل (أو محطوط يدويًا) بس مش شغال.
+                    print_func("جارفيس:", "مش عارف الإجابة دي لسه — ضيفها في ملف knowledge.txt. (الموديل اللغوي مش شغال دلوقتي، بجاوب من المعرفة المحفوظة — شوف LLM-SETUP.md.)" if lang == "ar"
+                               else "I do not know that yet — add it to knowledge.txt. (The language model is not running right now, so I am answering from saved knowledge — see LLM-SETUP.md.)")
+                else:
+                    print_func("جارفيس:", "مش عارف الإجابة دي لسه — ضيفها في ملف knowledge.txt. (الموديل اللغوي الاختياري مطفي افتراضيًا — مخ جارفيس هو نظام الوكلاء المبني من الصفر، شوف AGENT-BRAIN.md.)" if lang == "ar"
+                               else "I do not know that yet — add it to knowledge.txt. (The optional language model is off by default — Jarvis's brain is its own from-scratch agent system, see AGENT-BRAIN.md.)")
 
 
 if __name__ == "__main__":
