@@ -35,6 +35,21 @@ try:
 except Exception:  # noqa: BLE001 - لو NumPy مش موجودة، جارفيس يكمل من غير الشبكة
     predict_intent = None
 
+try:
+    from coder.debug import apply_fix as coder_apply_fix
+    from coder.debug import debug_file as coder_debug_file
+    from coder.explain import explain_file as coder_explain_file
+    from coder.generate import generate_function as coder_generate_function
+    from coder.generate import save_generated as coder_save_generated
+    from coder.scan import scan_file as coder_scan_file
+except Exception:  # noqa: BLE001 - لو مجلد coder فيه مشكلة، جارفيس يكمل من غير مساعد المبرمج
+    coder_explain_file = None
+    coder_debug_file = None
+    coder_apply_fix = None
+    coder_generate_function = None
+    coder_save_generated = None
+    coder_scan_file = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "logs", "learning_log.csv")
 
@@ -62,6 +77,10 @@ HELP_TEXT_AR = (
     "• اتعلم مهارة <اسم> — يقترح مكتبة ويستنى موافقتك قبل التثبيت\n"
     "• امسح ملف <اسم> / ثبت برنامج / غير اعدادات — أوامر خطيرة، لازم (نعم)\n"
     "• وضع المحاضر / اشرح — شرح تعليمي خطوة بخطوة عن الأمن السيبراني + اختبار (اكتب: اختبرني)\n"
+    "• اشرح الكود في demo/sample.py — شرح كود بايثون بالعربي سطر بسطر\n"
+    "• شغّل demo/broken_example.py وصلّح الخطأ — يشغّل ملف ويشرح الغلط ويقترح إصلاحًا\n"
+    "• اكتب دالة تجمع الأرقام الزوجية — يولّد دالة + اختبارها (بيستنى موافقتك قبل الحفظ)\n"
+    "• افحص أمان demo/sample.py — فحص أمني دفاعي للكود (من غير كود هجومي)\n"
     "• قف — يوقف أي تنفيذ وينام تاني\n"
     "• اخرج — يقفل جارفيس"
 )
@@ -75,6 +94,10 @@ HELP_TEXT_EN = (
     "• learn skill <name> — suggest a library, waits for your approval before installing\n"
     "• delete file <name> / install program / change system settings — dangerous, need (yes)\n"
     "• lecturer mode / explain — step-by-step cyber-awareness lessons + quiz (type: quiz me)\n"
+    "• explain code in demo/sample.py — explain Python code in Arabic, line by line\n"
+    "• run demo/broken_example.py and fix the error — run a file, explain the error, suggest a fix\n"
+    "• write a function that sums even numbers — generate a function + its test (asks before saving)\n"
+    "• security scan demo/sample.py — defensive security scan of code (no exploit code)\n"
     "• stop — stop everything and sleep again\n"
     "• exit — close Jarvis"
 )
@@ -461,6 +484,157 @@ def handle_webdev(text, lang, input_func=None):
     return False
 
 
+# ---------- مساعد المبرمج (coder/) ----------
+# شرح/تصحيح/توليد/فحص أمني — قواعد + AST، مش LLM (شوف coder/__init__.py).
+# في وضع الصوت: الملخص القصير بس اللي بيتقال صوت، والتفاصيل بتتطبع بس —
+# عشان جارفيس ميقراش 200 سطر بصوت. (voice/jarvis_voice.py بينطق سطور
+# "جارفيس:" بس، فالتفاصيل بتتطبع بأول مختلف.)
+
+_CODER_AVAILABLE = coder_explain_file is not None
+
+
+def _resolve_code_path(text):
+    """يطلع مسار ملف .py من الأمر، جوّه مجلد المشروع بس.
+    بيرفض '..' والمسارات المطلقة برّه المشروع — عشان مفيش حد يقرأ ملفات برّه."""
+    for token in (text or "").replace(",", " ").split():
+        token = token.strip("\"'").strip()
+        if token.lower().endswith(".py"):
+            if ".." in token:
+                return None
+            if os.path.isabs(token):
+                full = os.path.abspath(token)
+            else:
+                full = os.path.join(BASE_DIR, token)
+            full = os.path.abspath(full)
+            if not full.startswith(BASE_DIR + os.sep):
+                return None
+            return full
+    return None
+
+
+def _coder_reply(print_func, summary, details=None):
+    """رد مساعد المبرمج: الملخص بيتقال (صوت) وبيتطبع، والتفاصيل بتتطبع بس."""
+    print_func("جارفيس:", summary)
+    if details:
+        print_func(details)
+
+
+def handle_coder(text, lang, input_func, print_func):
+    """أوامر مساعد المبرمج. يرجّع True لو اتعامل مع الأمر، وFalse لو مش أمر كود."""
+    if not _CODER_AVAILABLE:
+        return False
+    low = text.strip().lower()
+
+    # --- اشرح الكود في <file> ---
+    if ("اشرح الكود" in text or "اشرح كود" in text
+            or "explain code" in low or "explain the code" in low):
+        path = _resolve_code_path(text)
+        if not path:
+            _coder_reply(print_func,
+                         "اشرح كود إيه؟ اكتب مثلًا: اشرح الكود في demo/sample.py" if lang == "ar"
+                         else "Explain which code? Example: explain code in demo/sample.py")
+            return True
+        full, short = coder_explain_file(path)
+        if full is None:
+            _coder_reply(print_func, short)
+        else:
+            _coder_reply(print_func, short, full)
+        log_event(text, "coder_explain", full is not None)
+        return True
+
+    # --- شغّل <file> وصلّح الخطأ ---
+    if ("صلّح الخطأ" in text or "صلح الخطا" in text or "صلح الغلط" in text
+            or "debug" in low or "fix the error" in low
+            or (".py" in text and any(w in low.split() for w in ("run", "شغّل", "شغل", "جرّب", "جرب")))):
+        path = _resolve_code_path(text)
+        if not path:
+            _coder_reply(print_func,
+                         "أشغّل ملف إيه؟ اكتب مثلًا: شغّل demo/broken_example.py وصلّح الخطأ" if lang == "ar"
+                         else "Run which file? Example: run demo/broken_example.py and fix the error")
+            return True
+        result = coder_debug_file(path)
+        if result["ok"]:
+            out = (result.get("stdout") or "").strip()
+            _coder_reply(print_func,
+                         "الملف اشتغل تمام من غير أي غلط." if lang == "ar"
+                         else "The file ran fine with no errors.",
+                         f"المخرجات:\n{out}" if out else None)
+            log_event(text, "coder_debug", True)
+            return True
+        err = result.get("error_type") or "Error"
+        line = result.get("error_line")
+        where = f" في السطر {line}" if line else ""
+        _coder_reply(print_func,
+                     f"الملف وقع بغلط {err}{where}." if lang == "ar"
+                     else f"The file crashed with {err}{where}.",
+                     f"{result['explanation']}\n\nالاقتراح: {result['fix']}")
+        log_event(text, "coder_debug", False)
+        fix_id = result.get("fix_id")
+        if fix_id:
+            try:
+                answer = input_func("جارفيس: أطبّق الإصلاح الجاهز ده؟ (نعم/لا): ").strip().lower()
+            except (EOFError, StopIteration):
+                answer = ""
+            if answer in ("نعم", "yes", "y"):
+                ok, msg = coder_apply_fix(path, fix_id)
+                _coder_reply(print_func, msg)
+            else:
+                _coder_reply(print_func,
+                             "تمام — مفيش حاجة اتغيرت في الملف." if lang == "ar"
+                             else "OK — nothing changed in the file.")
+        return True
+
+    # --- اكتب دالة ... ---
+    if ("اكتب دالة" in text or "اعمل دالة" in text
+            or "write a function" in low or "write function" in low):
+        desc = text
+        for prefix in ("اكتب دالة", "اعمل دالة", "write a function", "write function"):
+            if prefix in desc.lower():
+                idx = desc.lower().find(prefix)
+                desc = desc[idx + len(prefix):].strip()
+                break
+        if not desc:
+            _coder_reply(print_func,
+                         "أكتب دالة بتعمل إيه؟ اكتب مثلًا: اكتب دالة تجمع الأرقام الزوجية" if lang == "ar"
+                         else "Write a function that does what? Example: write a function that sums even numbers")
+            return True
+        name, code, test_code, known = coder_generate_function(desc)
+        summary = (f"ولّدت الدالة «{name}» — ودي معاها اختبار صغير." if known and lang == "ar"
+                   else f"Generated the function '{name}' — with a small test." if known
+                   else "النمط ده مش معروف عندي لسه — عملت هيكل دالة فاضي بالوصف، كمّل المنطق بنفسك." if lang == "ar"
+                   else "I don't know that pattern yet — I made an empty function skeleton from your description; fill in the logic yourself.")
+        _coder_reply(print_func, summary, f"الكود:\n{code}\nالاختبار:\n{test_code}")
+        saved, msg = coder_save_generated(name, code, test_code, confirm_func=input_func)
+        _coder_reply(print_func, msg)
+        log_event(text, "coder_generate", saved)
+        return True
+
+    # --- افحص أمان <file> ---
+    if ("افحص أمان" in text or "افحص امان" in text or "افحص الكود" in text
+            or "security scan" in low or "scan security" in low):
+        path = _resolve_code_path(text)
+        if not path:
+            _coder_reply(print_func,
+                         "أفحص ملف إيه؟ اكتب مثلًا: افحص أمان demo/sample.py" if lang == "ar"
+                         else "Scan which file? Example: security scan demo/sample.py")
+            return True
+        findings, report = coder_scan_file(path)
+        if findings is None:
+            _coder_reply(print_func, report)
+            log_event(text, "coder_scan", False)
+        else:
+            high = sum(1 for f in findings if f["severity"] == "عالية")
+            summary = ("الملف نضيف — مفيش أنماط خطيرة معروفة." if not findings and lang == "ar"
+                       else "The file is clean — no known dangerous patterns." if not findings
+                       else f"لقيت {len(findings)} مشكلة ({high} عالية الخطورة)." if lang == "ar"
+                       else f"Found {len(findings)} issue(s) ({high} high severity).")
+            _coder_reply(print_func, summary, report)
+            log_event(text, "coder_scan", True)
+        return True
+
+    return False
+
+
 def main(input_func=input, print_func=print, show_hud=False):
     if show_hud:
         # افتح شاشة التشغيل (HUD) في المتصفح — بس لو اتطلبت بـ --hud.
@@ -521,6 +695,12 @@ def main(input_func=input, print_func=print, show_hud=False):
         # أمر المساعدة — قايمة الأوامر
         if low in ("مساعدة", "help", "المساعدة", "الأوامر"):
             print_func("جارفيس:", HELP_TEXT_AR if lang == "ar" else HELP_TEXT_EN)
+            continue
+        # مساعد المبرمج — قبل وضع المحاضر عشان "اشرح الكود" بتبدأ بـ "اشرح"
+        # زي أمر المحاضر، فلازم الكود يتفحص الأول.
+        if handle_coder(user_text, lang, input_func, print_func):
+            if _sleep_if_stop_requested():
+                awake = False
             continue
         # وضع المحاضر — تشغيل / إيقاف / اختبار سريع / إجابات الاختبار
         if is_lecturer_off(user_text):
