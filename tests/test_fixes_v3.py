@@ -14,6 +14,8 @@ from contextlib import redirect_stdout
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import jarvis  # noqa: E402
+import webdev  # noqa: E402
+from agent import team as team_mod  # noqa: E402
 from agent.planner import plan_task  # noqa: E402
 from agent.router import decide, inferred_assumptions  # noqa: E402
 from agent.team import run_team  # noqa: E402
@@ -26,6 +28,10 @@ def _run_session(inputs, monkeypatch, tmp_path):
     monkeypatch.setattr(jarvis, "LOG_PATH", str(tmp_path / "log.csv"))
     monkeypatch.setattr(jarvis, "_LLM", None)
     monkeypatch.delenv("JARVIS_LLM_ENABLED", raising=False)
+    # v4: جلسة أبوظبي بقت بتبني مسودة موقع حقيقية — لازم تتبنى في
+    # ملفات مؤقتة، مش في مجلد المشروع الحقيقي.
+    monkeypatch.setattr(team_mod, "BASE_DIR", str(tmp_path))
+    monkeypatch.setattr(webdev, "BASE", str(tmp_path / "sites"))
     it = iter(inputs)
     buf = io.StringIO()
     with redirect_stdout(buf):
@@ -159,15 +165,16 @@ def test_stale_pending_decision_does_not_swallow_next_session(monkeypatch, tmp_p
 # ---------- 5) الفريق: الفشل بيتقال مرة واحدة بس ----------
 
 def test_team_failure_said_once_not_repeated():
-    plan = plan_task("اعمل موقع مقاولات في أبوظبي خدمات انترلوك ودهانات")
+    # v4: مهمة الموقع بقت بتنجح وبتبني موقع حقيقي (شوف test_fixes_v4) —
+    # فالفشل اللي بيتقال مرة واحدة بقى بيتختبر بمهمة شرح مفيش ليها
+    # إجابة في المعرفة (خطوة باحث واحدة، فالسطر بيظهر مرة واحدة بس).
+    plan = plan_task("اشرح نظرية الزمكان الكمومي المقلوب")
     result = run_team(plan)
     assert "النمط مش معروف" not in result["result"]
     assert "هيكل فاضي" not in result["result"]
-    # سطر الفشل الواضح يظهر مرة واحدة على الأكثر في النتيجة،
-    # ومرة واحدة بالظبط في سجل الفريق.
-    assert result["result"].count("مقدرش يولّد كود") <= 1
+    # سطر الفشل الواضح يظهر مرة واحدة بالظبط في سجل الفريق.
     assert sum(1 for e in result["log"]
-               if "مقدرش يولّد كود" in e["result"]) == 1
+               if "مفيش إجابة جاهزة" in e["result"]) == 1
     # ولا سطر مكرر بالظبط في النتيجة.
     lines = [ln for ln in result["result"].split("\n") if ln.strip()]
     assert len(lines) == len(set(lines))

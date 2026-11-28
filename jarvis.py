@@ -220,7 +220,8 @@ HELP_TEXT_AR = (
     "• خطط لـ <مهمة> — المخطط بيقسّم المهمة لخطوات وفريق وكلاء — نفّذ الخطة بتنفذها\n"
     "• قرر بنفسك لـ <مهمة> — جارفيس يقرر بنفسه: إجابة سريعة ولا وكيل واحد ولا فريق كامل، ويسألك عن الناقص\n"
     "• اعمل حملة لـ <منتج> / اكتب إعلان لـ <منتج> / بوست فيسبوك عن <موضوع> / كلمات SEO لـ <موضوع> / ايميل تسويقي لـ <منتج>\n"
-    "• حلّل منافس: <نص> — تحليل منافس من نص عام لصقته أنت (من غير زحف)\n"
+    "• حلّل منافس: <نص> — تحليل منافس من نص عام لصقته أنت (من غير زحف) / من غير نص: بيحلّل المنافسين المعروفين في أبوظبي\n"
+    "• منافسين أبوظبي — مين المنافسين الحقيقيين المعروفين (فرسان، النجم الأول، الهدى، ستارز)\n"
     "• خطط منافسة لـ <منتج/موقع> — منافسين -> كلمات -> ميزانية صغيرة -> إعادة استثمار الأرباح\n"
     "• أدوات MCP — يعرض سيرفرات MCP المتصلة وأدواتها (فعّل سيرفراتك في mcp/servers.json)\n"
     "• شغّل أداة MCP <اسم> {\"وسائط\"} — يشغّل أداة MCP — الخطيرة لازم (نعم)\n"
@@ -360,6 +361,17 @@ def load_knowledge(path="knowledge.txt"):
     pairs.extend(load_cyber_knowledge())
     pairs.extend(load_lecturer_knowledge())
     pairs.extend(load_marketing_knowledge())
+    pairs.extend(load_competitor_knowledge())
+    return pairs
+
+
+def load_competitor_knowledge():
+    """أسئلة معرفة المنافسين الحقيقيين في أبوظبي من
+    knowledge/competitors-abu-dhabi.md — حقائق بحث حقيقي، مش مخترعة."""
+    pairs = []
+    full = os.path.join(BASE_DIR, "knowledge", "competitors-abu-dhabi.md")
+    if os.path.isfile(full):
+        pairs.extend(_load_qa_file(full))
     return pairs
 
 
@@ -1120,16 +1132,60 @@ def handle_marketing(text, lang, input_func, print_func):
         log_event(text, "marketing_email", True)
         return True
 
+    # --- مين المنافسين في أبوظبي؟ — من المعرفة الحقيقية، من غير لصق نص ---
+    if ("منافسين أبوظبي" in text or "منافسين ابوظبي" in text
+            or "مين المنافسين" in text or "competitors in abu dhabi" in low
+            or "abu dhabi competitors" in low):
+        try:
+            from marketing.known_competitors import known_competitors_summary
+            summary = known_competitors_summary()
+        except Exception:  # noqa: BLE001
+            summary = "معرفة المنافسين مش متاحة في النسخة دي."
+        _marketing_reply(print_func, "المنافسون المعروفون في أبوظبي", summary)
+        log_event(text, "marketing_competitors_known", True)
+        return True
+
     # --- حلّل منافس: <نص> ---
     if ("حلّل منافس" in text or "حلل منافس" in text or "تحليل منافس" in text
             or "analyze competitor" in low):
         pasted = _subject_after(text, ("حلّل منافس:", "حلل منافس:", "تحليل منافس:",
                                        "حلّل منافس", "حلل منافس", "analyze competitor:"))
         if not pasted:
+            # من غير نص ملصوق: حلّل كل المنافسين المعروفين في أبوظبي.
+            try:
+                from marketing.known_competitors import (
+                    known_analysis, known_competitors)
+                analyses = [known_analysis(c["name"])
+                            for c in known_competitors()]
+                analyses = [a for a in analyses if a]
+                if analyses:
+                    from marketing.competitors import format_analysis as _fmt
+                    _marketing_reply(
+                        print_func, "تحليل المنافسين المعروفين في أبوظبي",
+                        _fmt({"competitors": analyses,
+                              "shared_keywords": [], "shared_gaps": []}))
+                    log_event(text, "marketing_competitor", True)
+                    return True
+            except Exception:  # noqa: BLE001 - كمّل للرسالة العادية
+                pass
             _marketing_reply(print_func,
                              "حلّل منافس إيه؟ الصق نص صفحة المنافس العامة بعد الأمر، مثلًا: حلّل منافس: خصم 30% وتوصيل مجاني..." if lang == "ar"
                              else "Analyze which competitor? Paste their public page text after the command.")
             return True
+        # لو النص الملصوق عن منافس معروف بالاسم — استخدم بياناته الحقيقية
+        # مع النص الملصوق (البيانات الحقيقية أدق من تحليل نص قصير).
+        try:
+            from marketing.known_competitors import find_known_competitor, known_analysis
+            known = find_known_competitor(pasted)
+            if known is not None:
+                analysis = known_analysis(known["name"])
+                _marketing_reply(print_func, f"تحليل المنافس: {analysis['positioning']}",
+                                 marketing_format_analysis({"competitors": [analysis],
+                                                            "shared_keywords": [], "shared_gaps": []}))
+                log_event(text, "marketing_competitor", True)
+                return True
+        except Exception:  # noqa: BLE001 - كمّل للتحليل العادي من النص
+            pass
         analysis = marketing_analyze_competitor(pasted)
         _marketing_reply(print_func, f"تحليل المنافس: {analysis['positioning']}",
                          marketing_format_analysis({"competitors": [analysis],
@@ -1150,7 +1206,22 @@ def handle_marketing(text, lang, input_func, print_func):
         keywords = seo["keywords"][:6]
         budget = marketing_plan_budget(product, keywords=keywords,
                                        monthly_profit=0, reinvest_pct=100)
-        details = (f"1) الكلمات اللي هتنافس عليها: {', '.join(keywords)}\n"
+        # سوق أبوظبي: المنافسون الحقيقيون المعروفون بيتضافوا للخطة —
+        # مش "الصق نص منافس" بس.
+        known_line = ""
+        try:
+            from marketing.known_competitors import (
+                is_abu_dhabi_contracting, known_competitors_summary)
+            if is_abu_dhabi_contracting(product):
+                known_line = known_competitors_summary() + "\n"
+        except Exception:  # noqa: BLE001 - الخطة بتكمل من غير المنافسين
+            pass
+        services = seo.get("services") or []
+        kw_line = ("الكلمات اللي هتنافس عليها (لكل خدمة على حدة): "
+                   + ", ".join(keywords) if services else
+                   f"الكلمات اللي هتنافس عليها: {', '.join(keywords)}")
+        details = (known_line
+                   + f"1) {kw_line}\n"
                    f"2) ابدأ بميزانية صغيرة وقيس — والصق نص صفحة منافس بأمر 'حلّل منافس:' عشان تحليل أدق.\n"
                    + marketing_format_budget(budget, lang))
         _marketing_reply(print_func,

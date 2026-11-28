@@ -48,9 +48,15 @@ def _load_qa_file(full):
 
 
 def load_all_knowledge(base_dir=None):
-    """كل المعرفة المحفوظة: knowledge.txt + cyber + lecturer + marketing."""
+    """كل المعرفة المحفوظة: knowledge.txt + cyber + lecturer + marketing
+    + ملفات المعرفة في knowledge/ نفسها (زي competitors-abu-dhabi.md)."""
     base = base_dir or BASE_DIR
     pairs = _load_qa_file(os.path.join(base, "knowledge.txt"))
+    kdir = os.path.join(base, "knowledge")
+    if os.path.isdir(kdir):
+        for name in sorted(os.listdir(kdir)):
+            if name.endswith(".md"):
+                pairs.extend(_load_qa_file(os.path.join(kdir, name)))
     for sub in ("cyber", "lecturer", "marketing"):
         d = os.path.join(base, "knowledge", sub)
         if os.path.isdir(d):
@@ -58,6 +64,29 @@ def load_all_knowledge(base_dir=None):
                 if name.endswith(".md"):
                     pairs.extend(_load_qa_file(os.path.join(d, name)))
     return pairs
+
+
+def _site_slug(goal):
+    """اسم مجلد الموقع من الهدف — ثابت وحروفه آمنة."""
+    low = (goal or "").lower()
+    if ("أبوظبي" in low or "أبو ظبي" in low) and any(
+            k in low for k in ("مقاولات", "انترلوك", "إنترلوك", "دهانات",
+                              "نجارة", "حدادة", "ترميم", "فلل")):
+        return "contracting-abu-dhabi"
+    if "مول" in low:
+        return "mall-site"
+    return "mysite"
+
+
+def _site_services(goal):
+    """خدمات المهمة + مكانها — من marketing/seo (نفس التفكيك بتاع الكلمات)."""
+    try:
+        from marketing.seo import extract_location, extract_services
+        services = extract_services(goal)
+        location, _areas = extract_location(goal)
+        return services, location or ""
+    except Exception:  # noqa: BLE001 - من غير خدمات، الموقع بيتعمل عام
+        return [], ""
 
 
 def search_knowledge(query, base_dir=None):
@@ -174,6 +203,17 @@ class TeamRunner:
         goal = plan["goal"]
         subject = extract_subject(goal)
         if agent == "researcher":
+            # مهمة موقع مقاولات في أبوظبي: الباحث بيجيب المنافسين
+            # الحقيقيين المعروفين — مش "مفيش إجابة جاهزة".
+            if plan.get("type") == "site":
+                try:
+                    from marketing.known_competitors import (
+                        is_abu_dhabi_contracting, known_competitors_summary)
+                    if is_abu_dhabi_contracting(goal):
+                        return self._log(agent, step["title"],
+                                         known_competitors_summary(), True)
+                except Exception:  # noqa: BLE001 - كمّل للبحث العادي
+                    pass
             answer = search_knowledge(goal, self.base_dir)
             if answer:
                 return self._log(agent, step["title"], answer, True)
@@ -182,6 +222,35 @@ class TeamRunner:
                              "مفيش إجابة جاهزة في المعرفة المحفوظة عن الموضوع ده.",
                              False)
         if agent == "coder":
+            # مهمة موقع: المبرمج بيبني مسودة موقع حقيقية — صفحة لكل
+            # خدمة مذكورة في الهدف — مش هيكل فاضي ولا "فيه مشكلة" بس.
+            if plan.get("type") == "site":
+                try:
+                    import webdev
+                    services, location = _site_services(goal)
+                    slug = _site_slug(goal)
+                    if services:
+                        folder, pages = webdev.create_service_site(
+                            slug, title=subject, services=services,
+                            location=location)
+                    else:
+                        folder = webdev.create_site(slug, title=subject)
+                        pages = ["index.html"] if folder else []
+                    if folder and pages:
+                        context["site_path"] = folder
+                        context["site_pages"] = pages
+                        context["site_services"] = services
+                        return self._log(
+                            agent, step["title"],
+                            f"الموقع اتبنى في {folder} — {len(pages)} صفحة: "
+                            f"{', '.join(pages)}"
+                            + (f" — الخدمات: {', '.join(services)}"
+                               if services else ""), True)
+                    return self._log(agent, step["title"],
+                                     "المبرمج مقدرش يبني الموقع — اسم المجلد مش صالح.", False)
+                except Exception as e:  # noqa: BLE001 - فشل واضح مرة واحدة
+                    return self._log(agent, step["title"],
+                                     f"المبرمج مقدرش يبني الموقع: {e}", False)
             try:
                 from coder.generate import generate_function
                 _name, code, _test, known = generate_function(goal)
@@ -208,6 +277,16 @@ class TeamRunner:
                 result = "وكيل التسويق مش متاح في النسخة دي."
             return self._log(agent, step["title"], result, True)
         if agent == "writer":
+            # موقع اتبنى: الكاتب بيلخّص الموقع الحقيقي — المسار والصفحات
+            # والخدمات — مش "مفيش تفاصيل جاهزة".
+            if context.get("site_pages"):
+                pages = context["site_pages"]
+                services = context.get("site_services") or []
+                result = (f"الموقع جاهز في {context.get('site_path')}: "
+                          f"{len(pages)} صفحة ({', '.join(pages)})")
+                if services:
+                    result += f" — الخدمات: {', '.join(services)}"
+                return self._log(agent, step["title"], result, True)
             parts = [e["result"] for e in self.log if e["ok"]]
             result = "\n\n".join(parts) if parts else f"ملخص عن {goal}: مفيش تفاصيل جاهزة."
             return self._log(agent, step["title"], result, True)
@@ -215,6 +294,29 @@ class TeamRunner:
         if agent == "reviewer":
             result = context.get("draft", "")
             ok, issues = review_result(result, goal)
+            # موقع اتبنى: المراجع بيتأكد إن الملفات موجودة فعلًا على
+            # القرص وفيها أسماء الخدمات — مش بيعتمد على النص بس.
+            if context.get("site_path"):
+                folder = context["site_path"]
+                for fname in context.get("site_pages") or []:
+                    full = os.path.join(folder, fname)
+                    if not os.path.isfile(full):
+                        ok = False
+                        issues.append(f"صفحة ناقصة على القرص: {fname}")
+                for service in context.get("site_services") or []:
+                    found = False
+                    for fname in context.get("site_pages") or []:
+                        try:
+                            with open(os.path.join(folder, fname),
+                                      encoding="utf-8") as f:
+                                if service in f.read():
+                                    found = True
+                                    break
+                        except OSError:
+                            pass
+                    if not found:
+                        ok = False
+                        issues.append(f"الخدمة مش موجودة في صفحات الموقع: {service}")
             note = "المراجعة عدّت." if ok else "المراجعة لقت مشاكل: " + " ".join(issues)
             return self._log(agent, step["title"], note, ok)
         return self._log(agent, step["title"], "وكيل مش معروف.", False)

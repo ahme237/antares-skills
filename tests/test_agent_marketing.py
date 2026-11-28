@@ -230,7 +230,7 @@ def test_marketing_knowledge_has_20_pairs():
 
 def test_marketing_question_answered_from_knowledge():
     pairs = jarvis.load_knowledge()
-    assert len(pairs) == 81
+    assert len(pairs) == 86
     answer = jarvis.find_answer(pairs, "ما هي عناصر المزيج التسويقي 4Ps؟")
     assert answer is not None
     assert "المنتج" in answer

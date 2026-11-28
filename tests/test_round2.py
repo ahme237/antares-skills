@@ -273,7 +273,7 @@ def test_cyber_knowledge_pack_has_25_qa():
 
 def test_jarvis_answers_cyber_questions():
     pairs = jarvis.load_knowledge()
-    assert len(pairs) == 81, f"expected 81 total Q&As (16 base + 25 cyber + 20 lecturer + 20 marketing), got {len(pairs)}"
+    assert len(pairs) == 86, f"expected 86 total Q&As (16 base + 25 cyber + 20 lecturer + 20 marketing + 5 competitors), got {len(pairs)}"
     for question, expected in CYBER_QUESTIONS:
         answer = jarvis.find_answer(pairs, question)
         assert answer is not None, f"Jarvis must answer: {question}"
