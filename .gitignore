@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+screenshots/
+sites/*/
+!sites/.gitkeep
+.env
+*.log
+logs/*.csv
+!logs/.gitkeep

@@ -1,0 +1,66 @@
+# webdev.py — باني مواقع صغير
+# بصراحة: ده مش "بيطوّر مواقع لوحده" زي مطوّر محترف.
+# هو بيعمل هيكل موقع صغير جاهز (HTML + CSS + JS) بالعربي والإنجليزي،
+# وأحمد يعدّل عليه بعد كده. ده خطوة أولى بس.
+
+import os
+import re
+
+BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sites")
+
+
+def _valid_name(name):
+    """اسم الموقع لازم حروف/أرقام/شرطة بس، عشان مفيش حد يلعب في مسارات الملفات."""
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name or ""))
+
+
+def create_site(name, title=None):
+    """يعمل موقع جديد في sites/<name>/ ويرجّع مساره، أو None لو الاسم غلط."""
+    if not _valid_name(name):
+        print("جارفيس: اسم الموقع لازم حروف أو أرقام أو شرطة بس، مثلًا: mysite")
+        return None
+    title = title or name
+    folder = os.path.join(BASE, name)
+    os.makedirs(folder, exist_ok=True)
+
+    index = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>{title}</h1><p>موقع صغير عمله جارفيس — A small site built by Jarvis</p></header>
+<main>
+<p>أهلاً! Hello! دي صفحة البداية. عدّل النص ده من ملف index.html.</p>
+<button id="btn">دوس هنا / Click me</button>
+<p id="msg"></p>
+</main>
+<script src="script.js"></script>
+</body>
+</html>
+"""
+    css = """body { font-family: Arial, sans-serif; margin: 0; background: #0f172a; color: #f1f5f9; text-align: center; }
+header { padding: 40px 20px; background: #1e293b; }
+button { padding: 12px 24px; font-size: 18px; cursor: pointer; border: 0; border-radius: 8px; background: #22c55e; }
+"""
+    js = """document.getElementById('btn').addEventListener('click', function () {
+  document.getElementById('msg').textContent = 'اشتغل! It works!';
+});
+"""
+    for fname, content in (("index.html", index), ("style.css", css), ("script.js", js)):
+        with open(os.path.join(folder, fname), "w", encoding="utf-8") as f:
+            f.write(content)
+    print(f"جارفيس: عملت الموقع في {folder}")
+    print("جارفيس: عشان تشوفه، اكتب في التيرمينال من جوه المجلد: python -m http.server 8000")
+    print("جارفيس: وبعدين افتح في المتصفح: http://localhost:8000")
+    return folder
+
+
+def list_sites():
+    """يرجّع أسماء المواقع اللي اتعملت."""
+    if not os.path.isdir(BASE):
+        return []
+    return sorted(d for d in os.listdir(BASE) if os.path.isdir(os.path.join(BASE, d)))

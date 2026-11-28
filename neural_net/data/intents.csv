@@ -1,0 +1,44 @@
+text,intent
+افتح يوتيوب,open_youtube
+شغل يوتيوب,open_youtube
+open youtube,open_youtube
+افتح اليوتيوب,open_youtube
+افتح كروم,open_chrome
+open chrome,open_chrome
+شغل كروم,open_chrome
+افتح المدونة,open_blog
+open blog,open_blog
+افتح مدونة,open_blog
+افتح جوجل,open_google
+open google,open_google
+الساعة كام,tell_time
+الساعة دلوقتي كام,tell_time
+what time is it,tell_time
+what time,tell_time
+النهاردة ايه,tell_date
+التاريخ ايه,tell_date
+what is the date,tell_date
+today date,tell_date
+ارفع الصوت,volume_up
+علي الصوت,volume_up
+volume up,volume_up
+سكرين شوت,screenshot
+خد سكرين شوت,screenshot
+screenshot,screenshot
+اعمل موقع mysite,new_site
+اعمل موقع مدونة,new_site
+new_site mysite,new_site
+new site mysite,new_site
+المواقع,list_sites
+list sites,list_sites
+my sites,list_sites
+امسح ملف test.txt,delete_file
+delete file test.txt,delete_file
+ثبت برنامج,install_program
+install program,install_program
+غير اعدادات,change_settings
+change system settings,change_settings
+ما اسمك,answer_question
+I am Ahmed,answer_question
+Hello,answer_question
+ازاي اذاكر انجليزي,answer_question
