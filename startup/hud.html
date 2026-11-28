@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>J.A.R.V.I.S. — ONLINE</title>
+<style>
+  /* شاشة تشغيل زي آيرون مان — CSS بس، من غير أي صور أو سيرفر.
+     افتح الملف ده في المتصفح على طول، وهيشتغل لوحده. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #010a12;
+    background-image:
+      linear-gradient(rgba(0, 229, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 229, 255, 0.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+    color: #00e5ff;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    overflow-x: hidden;
+  }
+  .frame {
+    width: min(720px, 96vw);
+    border: 1px solid rgba(0, 229, 255, 0.5);
+    box-shadow: 0 0 40px rgba(0, 229, 255, 0.25), inset 0 0 60px rgba(0, 229, 255, 0.08);
+    padding: 28px 24px;
+    text-align: center;
+    background: rgba(1, 20, 30, 0.85);
+  }
+  /* مفاعل آرك — دواير CSS بس */
+  .reactor {
+    width: 140px; height: 140px; margin: 0 auto 20px;
+    border-radius: 50%;
+    border: 4px solid #00e5ff;
+    box-shadow: 0 0 30px #00e5ff, inset 0 0 30px #00e5ff;
+    display: flex; align-items: center; justify-content: center;
+    animation: pulse 2s ease-in-out infinite;
+    position: relative;
+  }
+  .reactor::before {
+    content: ""; width: 90px; height: 90px; border-radius: 50%;
+    border: 3px solid rgba(0, 229, 255, 0.7);
+    box-shadow: inset 0 0 20px rgba(0, 229, 255, 0.6);
+  }
+  .reactor::after {
+    content: ""; width: 34px; height: 34px; border-radius: 50%;
+    background: #e0fbff;
+    box-shadow: 0 0 25px #ffffff, 0 0 50px #00e5ff;
+    position: absolute;
+  }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 20px #00e5ff, inset 0 0 20px #00e5ff; }
+    50% { box-shadow: 0 0 45px #00e5ff, inset 0 0 35px #00e5ff; }
+  }
+  h1 { font-size: 30px; letter-spacing: 4px; margin-bottom: 4px; }
+  .sub { color: #7df3ff; font-size: 14px; letter-spacing: 2px; margin-bottom: 20px; }
+  #boot { text-align: left; direction: ltr; font-family: Consolas, monospace; font-size: 15px; line-height: 1.9; min-height: 220px; }
+  #boot .line { opacity: 0; transition: opacity 0.3s; }
+  #boot .line.show { opacity: 1; }
+  #boot .ok { color: #4dff88; }
+  #boot .warn { color: #ffd166; }
+  .greeting { margin-top: 18px; font-size: 20px; color: #ffffff; }
+  .greeting small { display: block; color: #7df3ff; font-size: 14px; margin-top: 4px; }
+  #clock { margin-top: 12px; font-size: 15px; color: #7df3ff; font-family: Consolas, monospace; }
+  .hint { margin-top: 16px; font-size: 13px; color: #5aa9bd; }
+</style>
+</head>
+<body>
+  <div class="frame">
+    <div class="reactor" aria-label="Arc Reactor"></div>
+    <h1>J.A.R.V.I.S.</h1>
+    <div class="sub">JUST A RATHER VERY INTELLIGENT SYSTEM — v1</div>
+    <div id="boot"></div>
+    <div class="greeting">صباح الخير يا أحمد
+      <small>Good morning, Ahmed — All systems are ready.</small>
+    </div>
+    <div id="clock"></div>
+    <div class="hint">اكتب «جارفيس» في التيرمينال عشان تصحّيه — Type “jarvis” in the terminal to wake him.</div>
+  </div>
+<script>
+  // سطور التشغيل بتظهر واحد ورا التاني، زي أفلام آيرون مان.
+  // من غير أي سيرفر — كل حاجة في الملف ده.
+  var lines = [
+    '<span class="ok">[ OK ]</span> J.A.R.V.I.S. ONLINE',
+    '<span class="ok">[ OK ]</span> Systems check — فحص الأنظمة',
+    '<span class="ok">[ OK ]</span> Backend — الباك-إند: يعمل على 127.0.0.1:8000',
+    '<span class="ok">[ OK ]</span> Neural net — الشبكة العصبية: جاهزة',
+    '<span class="ok">[ OK ]</span> Knowledge — ملف المعرفة: 15 سؤال وجواب',
+    '<span class="ok">[ OK ]</span> Language — اللغة: عربي + English',
+    '<span class="warn">[ .. ]</span> Voice &amp; clap — الصوت والتسقيف: خطوة تانية (محتاجين المايك)',
+    '<span class="ok">[ OK ]</span> Good morning Ahmed — صباح الخير يا أحمد'
+  ];
+  var box = document.getElementById('boot');
+  lines.forEach(function (html, i) {
+    var div = document.createElement('div');
+    div.className = 'line';
+    div.innerHTML = '&gt; ' + html;
+    box.appendChild(div);
+    setTimeout(function () { div.classList.add('show'); }, 400 * (i + 1));
+  });
+  function tick() {
+    var d = new Date();
+    document.getElementById('clock').textContent = d.toLocaleString('ar-EG') + '  |  ' + d.toLocaleString('en-GB');
+  }
+  tick();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>

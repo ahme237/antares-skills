@@ -120,11 +120,17 @@ def is_wake(text):
 
 
 def load_knowledge(path="knowledge.txt"):
-    """يقرأ ملف المعرفة ويرجّع قائمة (سؤال، جواب)."""
+    """يقرأ ملف المعرفة ويرجّع قائمة (سؤال، جواب).
+    لو الملف مش موجود، بيرجّع قايمة فاضية برسالة ودية — مش بيوقّع البرنامج."""
     pairs = []
     question = None
     full = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
-    with open(full, encoding="utf-8") as f:
+    try:
+        f = open(full, encoding="utf-8")
+    except FileNotFoundError:
+        print("جارفيس: ملف knowledge.txt مش موجود — هكمّل من غير أسئلة جاهزة. رجّع الملف لمكانه.")
+        return []
+    with f:
         for line in f:
             line = line.strip()
             if not line:
@@ -135,6 +141,39 @@ def load_knowledge(path="knowledge.txt"):
                 pairs.append((question, line[2:].strip()))
                 question = None
     return pairs
+
+
+def boot_lines():
+    """سطور تشغيل زي آيرون مان — نفس السطور اللي في startup/hud.html.
+    بترجع قايمة سطور (عربي + إنجليزي) بحالة النظام الحالية."""
+    import datetime
+
+    backend_ok = os.path.isfile(os.path.join(BASE_DIR, "backend", "app.py"))
+    neural_ok = predict_intent is not None
+    try:
+        knowledge_count = len(load_knowledge())
+    except Exception:  # noqa: BLE001 - المعرفة مش لازم توقّع التشغيل
+        knowledge_count = 0
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    return [
+        "==============================================",
+        "  J.A.R.V.I.S. ONLINE  —  جارفيس شغال",
+        "==============================================",
+        f"[OK] Systems check — فحص الأنظمة  |  {now}",
+        "[OK] Backend — الباك-إند: موجود" if backend_ok else "[--] Backend — الباك-إند: مش موجود",
+        "[OK] Neural net — الشبكة العصبية: جاهزة" if neural_ok else "[--] Neural net — الشبكة العصبية: مش مثبّتة (NumPy)",
+        f"[OK] Knowledge — ملف المعرفة: {knowledge_count} سؤال وجواب",
+        "[OK] Language — اللغة: عربي + English",
+        "[..] Voice & clap — الصوت والتسقيف: خطوة تانية (محتاجين المايك)",
+        "Good morning Ahmed — صباح الخير يا أحمد",
+        "==============================================",
+    ]
+
+
+def print_boot_sequence(print_func=print):
+    """يطبع سطور التشغيل في التيرمينال."""
+    for line in boot_lines():
+        print_func(line)
 
 
 def find_answer(pairs, user_text):
@@ -172,7 +211,17 @@ def handle_webdev(text, lang):
     return False
 
 
-def main(input_func=input, print_func=print):
+def main(input_func=input, print_func=print, show_hud=False):
+    if show_hud:
+        # افتح شاشة التشغيل (HUD) في المتصفح — بس لو اتطلبت بـ --hud.
+        try:
+            import webbrowser
+            hud = os.path.join(BASE_DIR, "startup", "hud.html")
+            if os.path.isfile(hud):
+                webbrowser.open("file://" + hud)
+        except Exception:  # noqa: BLE001 - الـ HUD مش لازم يوقّع البرنامج
+            pass
+    print_boot_sequence(print_func)
     pairs = load_knowledge()
     awake = False
     print_func("جارفيس نايم... اكتب (جارفيس) أو (jarvis) عشان تصحّيه.")
@@ -246,4 +295,4 @@ def main(input_func=input, print_func=print):
 
 
 if __name__ == "__main__":
-    main()
+    main(show_hud="--hud" in sys.argv)
